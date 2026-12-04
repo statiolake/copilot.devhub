@@ -2,7 +2,7 @@
   "name": "copilot",
   "title": "GitHub Copilot",
   "version": "0.1.0",
-  "apiVersion": 1,
+  "apiVersion": 2,
   "editor": true,
   "activation": ["startup", "page", "command"],
   "command": {
@@ -54,16 +54,19 @@
   "settings": {
     "proxy": {
       "type": "string",
+      "scope": "person",
       "default": "",
       "description": "The HTTP proxy Copilot's server goes through (http://host:port); empty for none"
     },
     "proxy_strict_ssl": {
       "type": "boolean",
+      "scope": "person",
       "default": true,
       "description": "Whether the proxy's certificate is checked"
     },
     "enterprise_uri": {
       "type": "string",
+      "scope": "person",
       "default": "",
       "description": "Your GitHub Enterprise's address (https://example.ghe.com); empty for github.com"
     }
