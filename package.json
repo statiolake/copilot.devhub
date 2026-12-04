@@ -1,0 +1,30 @@
+{
+  "name": "copilot-devhub",
+  "private": true,
+  "description": "GitHub Copilot for DevHub: ghost text in the Editor from GitHub's Copilot language server, and its sign-in",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "server": "scripts/fetch-server.sh"
+  },
+  "devDependencies": {
+    "@devhub/api": "github:statiolake/devhub#1beec13c9d477d4ba72616dd0def537f25337b69&path:/packages/extension-api",
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "copilotLanguageServer": {
+    "version": "1.576.0",
+    "integrity": "sha512-66Xt/hoK71LaTpMEj94F/l8ytUY54HriMXEuwRcnJqsJltaSkcE62n0BJp2MR5ojKGWowW97Z1snIkp0bOHZYw=="
+  }
+}

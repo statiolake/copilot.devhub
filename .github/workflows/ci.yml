@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # The extension's bundle, built with esbuild alone (scripts/devhub-bundle.sh)
+  # and packed as the release packs it. `tsc` and the tests need the real
+  # @devhub/api, a git dependency on a private repository, and run locally
+  # only (README.md): CI needs no secret.
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: scripts/devhub-extension.sh "$RUNNER_TEMP/devhub-extension.tgz"
+      - name: The manifest, the ui part and the server are in it
+        run: |
+          tar -tzf "$RUNNER_TEMP/devhub-extension.tgz" | sort > "$RUNNER_TEMP/files"
+          grep -v "^./server/dist/." "$RUNNER_TEMP/files"
+          grep -qx './manifest.json' "$RUNNER_TEMP/files"
+          grep -qx './dist/ui.js' "$RUNNER_TEMP/files"
+          grep -qx './server/dist/language-server.js' "$RUNNER_TEMP/files"

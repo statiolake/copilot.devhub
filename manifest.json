@@ -1,0 +1,71 @@
+{
+  "name": "copilot",
+  "title": "GitHub Copilot",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "editor": true,
+  "activation": ["startup", "page", "command"],
+  "command": {
+    "ex": "Copilot",
+    "part": "ui",
+    "palette": [
+      { "id": "status", "title": "Copilot: Status" },
+      { "id": "signin", "title": "Copilot: Sign In" },
+      { "id": "signout", "title": "Copilot: Sign Out" }
+    ]
+  },
+  "page": {
+    "title": "Copilot",
+    "icon": "copilot",
+    "placement": "editor"
+  },
+  "parts": {
+    "ui": {
+      "main": "dist/ui.js",
+      "capabilities": [
+        "page",
+        "ui.read",
+        "ui.notify",
+        "ui.ask",
+        "clipboard.write",
+        "languages"
+      ],
+      "servers": [
+        {
+          "id": "copilot",
+          "command": [
+            "${node}",
+            "${extension}/server/dist/language-server.js",
+            "--stdio"
+          ],
+          "languages": ["*"],
+          "initializationOptions": {
+            "editorInfo": { "name": "DevHub", "version": "${devhub.version}" },
+            "editorPluginInfo": {
+              "name": "copilot.devhub",
+              "version": "${extension.version}"
+            }
+          },
+          "settings": { "http": { "proxyStrictSSL": true } }
+        }
+      ]
+    }
+  },
+  "settings": {
+    "proxy": {
+      "type": "string",
+      "default": "",
+      "description": "The HTTP proxy Copilot's server goes through (http://host:port); empty for none"
+    },
+    "proxy_strict_ssl": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the proxy's certificate is checked"
+    },
+    "enterprise_uri": {
+      "type": "string",
+      "default": "",
+      "description": "Your GitHub Enterprise's address (https://example.ghe.com); empty for github.com"
+    }
+  }
+}
