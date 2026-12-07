@@ -13,10 +13,13 @@ The design is [`docs/design.md`](docs/design.md).
 
 ## When it runs
 
-The manifest's `activation` is `["startup"]`: the extension starts with
-DevHub, so its `ui` part hears the server's first status and the Editor's
-language item says it from the first file. Opening `:Copilot` and running a
-command start it too, as for every extension. Its page is an Editor page
+The manifest's `activation` is `["startup"]`: the extension is to start
+with DevHub, so its `ui` part hears the server's first status and the
+Editor's language item says it from the first file. Opening `:Copilot` and
+running a command start it too, as for every extension. A part that starts
+after the server has spoken (DevHub `7270b509` starts a `ui` part only when
+it is first used) asks the server how it stands (`checkStatus`), so the
+page and `:Copilot status` are right either way. Its page is an Editor page
 (`placement: "editor"`, a buffer `:Copilot` opens and `:q` closes), so it
 takes no `page` choice in `settings.toml`: DevHub refuses `page` for it.
 

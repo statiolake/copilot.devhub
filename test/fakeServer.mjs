@@ -13,7 +13,8 @@
 // - `signIn` answers `{ userCode, command: finishDeviceFlow }`;
 //   `workspace/executeCommand` of it asks the client `window/showDocument`
 //   of GitHub's device page, then is signed in: `didChangeStatus` `Normal`.
-//   `signOut` signs out again.
+//   `signOut` signs out again. `checkStatus` answers `{ status }`
+//   (`NotSignedIn`, or `OK` signed in), as the real one does.
 // - Every message the client sent is kept; the request `fake/received`
 //   answers them (the tests' window into the server).
 import process from "node:process";
@@ -71,6 +72,8 @@ async function answer(method, params) {
       return null;
     case "fake/received":
       return received;
+    case "checkStatus":
+      return signedIn ? { status: "OK", user: "octocat" } : { status: "NotSignedIn" };
     case "signIn":
       return signedIn
         ? { status: "AlreadySignedIn", user: "octocat" }

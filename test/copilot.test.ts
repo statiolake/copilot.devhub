@@ -8,7 +8,7 @@ import type { ActiveEditor, Disposable, Json } from "@devhub/api";
 import { afterEach, describe, expect, it } from "vitest";
 import { Copilot, readSignIn, type Deps } from "../src/ui/copilot.js";
 import { regions } from "../src/ui/page.js";
-import { readStatus, serverStatus } from "../src/ui/status.js";
+import { readStatus, serverStatus, statusOfCheck } from "../src/ui/status.js";
 import { fileUri } from "../src/ui/uri.js";
 import { DevHubStandIn, MANIFEST } from "./devhub.js";
 
@@ -245,6 +245,46 @@ describe("Copilot against a fake of its server", () => {
     expect(devhub.shown).toEqual([]);
     copilot.dispose();
   });
+
+  it("asks the server how it stands when started after it said so (a part DevHub starts when first used)", async () => {
+    devhub = new DevHubStandIn(FAKE);
+    await devhub.start("9.9.9");
+    // The server's own didChangeStatus went before the part was there.
+    await expect.poll(() => devhub!.received()).toContainEqual(
+      expect.objectContaining({ method: "initialized" }),
+    );
+    const { deps: d, seen } = deps(devhub.languages);
+    const copilot = new Copilot(d);
+    expect(copilot.state.running).toBe(false);
+    await copilot.probe();
+    expect(copilot.state.running).toBe(true);
+    expect(copilot.describe()).toBe("Copilot: You are not signed into GitHub.");
+    expect(devhub.statuses.at(-1)).toEqual({
+      text: "You are not signed into GitHub.",
+      tone: "error",
+      serving: false,
+    });
+    expect(seen.logged).toEqual([]);
+    copilot.dispose();
+  });
+
+  it("takes a server not running yet as no news", async () => {
+    const refusing = {
+      sendRequest: () =>
+        Promise.reject(new Error("copilot is not running: it starts with a document of its languages")),
+      sendNotification: () => undefined,
+      onNotification: () => ({ dispose: () => undefined }),
+      onRequest: () => ({ dispose: () => undefined }),
+      middleware: () => ({ dispose: () => undefined }),
+      setStatus: () => undefined,
+    } as unknown as Deps["languages"];
+    const { deps: d, seen } = deps(refusing);
+    const copilot = new Copilot(d);
+    await copilot.probe();
+    expect(copilot.state.running).toBe(false);
+    expect(seen.logged).toEqual([]);
+    copilot.dispose();
+  });
 });
 
 describe("the pieces", () => {
@@ -271,6 +311,22 @@ describe("the pieces", () => {
     expect(() => readStatus({ kind: "Odd" })).toThrow(
       'didChangeStatus has the kind "Odd"',
     );
+  });
+
+  it("read checkStatus's answer as the status it would have said", () => {
+    expect(statusOfCheck({ status: "OK", user: "octocat" }).kind).toBe("Normal");
+    expect(statusOfCheck({ status: "NotSignedIn" })).toEqual({
+      kind: "Error",
+      message: "You are not signed into GitHub.",
+      busy: false,
+    });
+    expect(statusOfCheck({ status: "NotAuthorized" }).kind).toBe("Error");
+    expect(statusOfCheck({ status: "Odd" })).toEqual({
+      kind: "Warning",
+      message: "Copilot: Odd",
+      busy: false,
+    });
+    expect(() => statusOfCheck({})).toThrow("no status");
   });
 
   it("refuse a signIn answer that is neither a code nor a status", () => {

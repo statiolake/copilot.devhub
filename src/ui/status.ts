@@ -103,3 +103,36 @@ export function serverStatus(status: CopilotStatus): ServerStatus | undefined {
       return { text, tone: "info" };
   }
 }
+
+/**
+ * `checkStatus`'s answer (`{ status, user? }`) as the status
+ * `didChangeStatus` would have said: signed in (`OK`, `MaybeOK`,
+ * `AlreadySignedIn`) is `Normal`; `NotSignedIn` is the server's own
+ * "You are not signed into GitHub."; `NotAuthorized` an error too; any
+ * other a warning naming it.
+ */
+export function statusOfCheck(answer: Json): CopilotStatus {
+  const status = record(answer, "checkStatus's answer")["status"];
+  if (typeof status !== "string")
+    throw new Error("checkStatus's answer has no status");
+  switch (status) {
+    case "OK":
+    case "MaybeOK":
+    case "AlreadySignedIn":
+      return { kind: "Normal", message: "", busy: false };
+    case "NotSignedIn":
+      return {
+        kind: "Error",
+        message: "You are not signed into GitHub.",
+        busy: false,
+      };
+    case "NotAuthorized":
+      return {
+        kind: "Error",
+        message: "Your GitHub account is not authorized for Copilot.",
+        busy: false,
+      };
+    default:
+      return { kind: "Warning", message: `Copilot: ${status}`, busy: false };
+  }
+}

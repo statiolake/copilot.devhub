@@ -1,6 +1,8 @@
 /**
- * Copilot's `ui` part: a Worker of DevHub's UI part runner, started with
- * DevHub (`startup`) so that it hears the server's first status. One
+ * Copilot's `ui` part: a Worker of DevHub's UI part runner, listed to start
+ * with DevHub (`startup`) so that it hears the server's first status; a
+ * DevHub that starts it only when it is first used (its page, a command)
+ * has it ask the server instead (`Copilot.probe`). One
  * `Copilot` for all of DevHub (its server is DevHub's, on this Mac), the
  * `:Copilot` command and palette entries, and a page per Editor that opens
  * it.
@@ -26,6 +28,7 @@ const part: PartModule = {
       onDidChangeSettings: (fn) => ctx.settings.onDidChange(fn),
       log: ctx.log,
     });
+    void copilot.probe();
 
     // `:Copilot status|signin|signout` and the palette's entries (`:Copilot`
     // alone opens the page). A failure is the command's: DevHub says it.

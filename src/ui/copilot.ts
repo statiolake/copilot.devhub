@@ -6,7 +6,8 @@
  * Copilot's own:
  *
  * - **Status.** The server's `didChangeStatus` becomes the language item's
- *   word (`languages.setStatus`, `status.ts`), and the page's.
+ *   word (`languages.setStatus`, `status.ts`), and the page's. A part that
+ *   starts after the server said it asks (`checkStatus`, `probe`).
  * - **Sign-in** (the README's "Authentication"): `signIn` answers a
  *   `userCode` and a `command`. The code is put on the clipboard and shown
  *   (the quick pick, and the page while it lasts); when the person goes
@@ -36,6 +37,7 @@ import {
   readCommand,
   readStatus,
   serverStatus,
+  statusOfCheck,
   type CopilotStatus,
   type LspCommand,
 } from "./status.js";
@@ -175,6 +177,34 @@ export class Copilot {
   }
 
   /**
+   * Asks the server how it stands (`checkStatus`), for a part started after
+   * the server said so unprompted: DevHub starts the part when it is first
+   * used (its page opened, a command run), which is often after the
+   * server's first `didChangeStatus`. Taken as that notification would be,
+   * unless one came meanwhile. A server not running yet (DevHub refuses the
+   * request) is no news: it says its status itself once it starts.
+   */
+  async probe(): Promise<void> {
+    let answer: Json;
+    try {
+      answer = await this.#deps.languages.sendRequest(SERVER, "checkStatus", {});
+    } catch {
+      return;
+    }
+    if (this.#status !== undefined) return;
+    let status: CopilotStatus;
+    try {
+      status = statusOfCheck(answer);
+    } catch (failure: unknown) {
+      this.#deps.log.error(
+        `Copilot's checkStatus cannot be read: ${failureText(failure)}`,
+      );
+      return;
+    }
+    this.#take(status);
+  }
+
+  /**
    * Sign in with GitHub's device flow. Every failure is said (the server's
    * refusal in its words, DevHub's when the server is not running).
    */
@@ -278,6 +308,10 @@ export class Copilot {
       );
       return;
     }
+    this.#take(status);
+  }
+
+  #take(status: CopilotStatus): void {
     const first = !this.#running;
     this.#running = true;
     this.#status = status;
