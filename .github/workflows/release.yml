@@ -1,7 +1,11 @@
 # On a v* tag: packs the extension (scripts/devhub-extension.sh) and
 # publishes devhub-extension.tgz and its SHA256SUMS as that tag's GitHub
-# release. The tag must be the manifest's version; the release notes are the
-# tag's message. No secret beyond the workflow's own token.
+# release, as an immutable release (DevHub's decision 19;
+# scripts/publish-release.sh, as review-relay's): a draft is created, every
+# asset uploaded, then it is published, and nothing is ever uploaded after.
+# GitHub attests the assets. The repository must have immutable releases on.
+# The tag must be the manifest's version; the release notes are the tag's
+# message. No secret beyond the workflow's own token.
 name: Release
 
 on:
@@ -27,16 +31,7 @@ jobs:
           mkdir release
           scripts/devhub-extension.sh release/devhub-extension.tgz
           (cd release && sha256sum devhub-extension.tgz > SHA256SUMS)
-      - name: Publish the release
+      - name: Publish the release (draft, assets, then published; immutable)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
-          git for-each-ref --format='%(contents)' "refs/tags/$TAG" > notes.md
-          if [ -z "$(tr -d '[:space:]' < notes.md)" ]; then echo "Release $TAG" > notes.md; fi
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" release/* --clobber
-          else
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md release/*
-          fi
+        run: scripts/publish-release.sh "$GITHUB_REF_NAME"

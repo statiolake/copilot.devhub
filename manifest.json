@@ -1,10 +1,10 @@
 {
   "name": "copilot",
   "title": "GitHub Copilot",
-  "version": "0.1.0",
-  "apiVersion": 2,
+  "version": "0.2.0",
+  "apiVersion": 3,
   "editor": true,
-  "activation": ["startup", "page", "command"],
+  "activation": ["startup"],
   "command": {
     "ex": "Copilot",
     "part": "ui",

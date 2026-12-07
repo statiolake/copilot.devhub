@@ -7,10 +7,18 @@ The design is [`docs/design.md`](docs/design.md).
 
 ## What it needs
 
-- A DevHub with the extension host protocol 4 (a part's `initializationOptions`
-  and `settings` for its server, `languages.setStatus`, and a server's
-  `window/showDocument` of a web page opened in DevHub's browser).
+- A DevHub with extension API 3 (`apiVersion: 3`; DevHub `7270b509` or
+  later): another API refuses this release at install.
 - A GitHub account with Copilot (Copilot Free included).
+
+## When it runs
+
+The manifest's `activation` is `["startup"]`: the extension starts with
+DevHub, so its `ui` part hears the server's first status and the Editor's
+language item says it from the first file. Opening `:Copilot` and running a
+command start it too, as for every extension. Its page is an Editor page
+(`placement: "editor"`, a buffer `:Copilot` opens and `:q` closes), so it
+takes no `page` choice in `settings.toml`: DevHub refuses `page` for it.
 
 ## Using it
 
@@ -33,11 +41,22 @@ server that offers it).
 ## Settings
 
 ```toml
+# settings.toml
 [extensions."statiolake/copilot.devhub"]
-version = "v0.1.0"   # a release tag; required
-settings = { proxy = "", proxy_strict_ssl = true, enterprise_uri = "" }
-# proxy: "http://proxy.example:8080", empty for none
-# enterprise_uri: "https://example.ghe.com", empty for github.com
+version = "v0.2.0"   # a release tag; required
+```
+
+Its own settings are DevHub's settings tree's, under `[copilot]` in your
+`editor-settings.toml` (beside `settings.toml`), not in the table above
+(DevHub refuses a `settings` key there). All three are yours alone: a
+Workspace's own files do not set them.
+
+```toml
+# editor-settings.toml
+[copilot]
+proxy = ""                # "http://proxy.example:8080", empty for none
+proxy_strict_ssl = true
+enterprise_uri = ""       # "https://example.ghe.com", empty for github.com
 ```
 
 ## Developing
@@ -53,7 +72,11 @@ scripts/devhub-extension.sh       # devhub-extension.tgz, as the release packs i
 
 CI builds and packs the extension with esbuild alone (no `@devhub/api`, no
 token). A `v*` tag equal to the manifest's `version` publishes
-`devhub-extension.tgz` and its `SHA256SUMS` as that tag's release.
+`devhub-extension.tgz` and its `SHA256SUMS` as that tag's release, an
+immutable one (`.github/workflows/release.yml`,
+`scripts/publish-release.sh`: a draft, its assets, then published), which
+DevHub requires. Turn on immutable releases in the repository's settings
+first.
 
 The vendored server is `@github/copilot-language-server`, MIT, © GitHub
 (`server/LICENSE` in the release). Its version and sha512 are pinned in
