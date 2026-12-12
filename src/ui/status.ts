@@ -8,12 +8,13 @@
  *   completion is in flight) and an optional `command`. Anything else is
  *   refused, said in the part's log by its caller, never guessed at.
  * - **The language item** (`languages.setStatus`, `itemStatus`): exactly
- *   one of, in this order, off (the person's switch; the server withheld),
- *   signed out (`Error`, "When not authorized and authenticated"; withheld,
- *   so DevHub does not ask for ghost text that can only fail), the
- *   server's warning, working (`busy`), the server's `Inactive` word, or
- *   ready. Its tooltip says the state, the switch and its source, and the
- *   usage.
+ *   one of, in this order, signed out (`Error`, "When not authorized and
+ *   authenticated"; the whole server withheld, so DevHub does not ask for
+ *   ghost text that can only fail), the server's warning, working
+ *   (`busy`), the server's `Inactive` word, or ready. Its tooltip says the
+ *   state and the usage. On and off is not the part's word: it is the
+ *   setting `enabled`, per file, and DevHub says it itself
+ *   (`copilot: オフ`, with where it is set off) for a file it is off for.
  */
 import type { Json, ServerStatus } from "@devhub/api";
 import { quotaLines, type Usage } from "./quota.js";
@@ -94,22 +95,29 @@ export function readStatus(params: Json): CopilotStatus {
   };
 }
 
-/** Whether Copilot is on, and which value says so. */
+/**
+ * Whether Copilot is on: for the current file, by DevHub's one resolver
+ * (its buffer's, its language's or the global value of `enabled`), and
+ * everywhere (the global value).
+ */
 export interface Switch {
+  /** For the current file; without one, everywhere's. */
   readonly on: boolean;
-  /** `run`: `:Copilot enable|disable|toggle`, for this run; `settings`: `[copilot] enabled` (or its default). */
-  readonly source: "run" | "settings";
+  /** The global value: for every file with no value of its own. */
+  readonly everywhere: boolean;
+  /** The current file's language, when there is one. */
+  readonly language?: string;
+  /** Where the current file's value comes from, in `:set`'s words (`markdown, editor-settings.toml`). */
+  readonly from?: string;
 }
 
-/** The switch in words: `Off for this run (:Copilot disable); your settings say on`. */
+const onOff = (on: boolean): string => (on ? "on" : "off");
+
+/** The switch in words: `Off for this markdown file (markdown, editor-settings.toml); on everywhere`. */
 export function switchText(one: Switch): string {
-  if (one.source === "settings")
-    return one.on
-      ? "On (your settings: [copilot] enabled)"
-      : "Off (your settings: [copilot] enabled = false)";
-  return one.on
-    ? "On for this run (:Copilot enable); your settings say off"
-    : "Off for this run (:Copilot disable); your settings say on";
+  if (one.language === undefined) return `${one.on ? "On" : "Off"} everywhere`;
+  const from = one.from === undefined ? "" : ` (${one.from})`;
+  return `${one.on ? "On" : "Off"} for this ${one.language} file${from}; ${onOff(one.everywhere)} everywhere`;
 }
 
 /** The usage in lines (none while there is nothing to say). */
@@ -130,27 +138,18 @@ export function usageLines(usage: Usage): string[] {
 
 /**
  * The language item's word: the one rule. `status` is the server's last
- * (`undefined` while it has said nothing: not running). DevHub is asked to
- * serve Copilot only while it is on and signed in.
+ * (`undefined` while it has said nothing: not running). Signed out, the
+ * whole server is withheld (`serving: false`); a file it is off for is
+ * withheld by DevHub itself (the manifest's `enabledBy`).
  */
 export function itemStatus(
   status: CopilotStatus | undefined,
-  on: Switch,
   usage: Usage,
 ): ServerStatus | undefined {
   // The tooltip, after the text DevHub draws it beside: what the text
-  // does not say, then the switch and its source, then the usage.
+  // does not say, then the usage.
   const detail = (...first: string[]): string =>
-    [...first, switchText(on), ...usageLines(usage)].join("\n");
-  if (!on.on)
-    return {
-      text: "off",
-      tone: "info",
-      detail: detail(
-        ...(status === undefined ? [] : [`Its server says: ${said(status)}`]),
-      ),
-      serving: false,
-    };
+    [...first, ...usageLines(usage)].join("\n");
   if (status === undefined) return undefined;
   const text = said(status);
   switch (status.kind) {

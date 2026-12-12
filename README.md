@@ -32,8 +32,9 @@ takes no `page` choice in `settings.toml`: DevHub refuses `page` for it.
 | `<D-Right>` | accept its next word |
 | `<M-]>` `<D-]>` / `<M-[>` `<D-[>` | the next / previous suggestion (asks for one when none is shown) |
 | `<C-]>` | dismiss it (leaving insert mode or moving does too) |
-| `:Copilot` | Copilot's page: its state, on or off (`e`), its usage (`u` asks again), sign in (`s`), sign out (`S`) |
-| `:Copilot enable`, `:Copilot disable`, `:Copilot toggle` | turn Copilot on or off, for this run of DevHub |
+| `:Copilot` | Copilot's page: its state, on or off everywhere (`e`) and for the current file's language (`l`), its usage (`u` asks again), sign in (`s`), sign out (`S`) |
+| `:Copilot enable`, `:Copilot disable`, `:Copilot toggle` | turn Copilot on or off everywhere, for this run of DevHub (`:setglobal copilot.enabled …`) |
+| `:Copilot enable --language`, `disable --language`, `toggle --language` | the same for the current file's language only (`:setlanguage copilot.enabled …`) |
 | `:Copilot usage` | ask for the usage again and say it in one line |
 | `:Copilot signin` | sign in: the code is put on the clipboard; GitHub's page opens in DevHub's browser |
 | `:Copilot signout`, `:Copilot status` | what they say |
@@ -49,19 +50,28 @@ in = ["global"]
 command = "ext:statiolake/copilot.devhub:toggle"
 ```
 
-**On and off.** Copilot is on or off, one fact for all of DevHub: the
-value `:Copilot enable`, `disable` or `toggle` set for this run, else your
-setting `enabled` (below; on by default). A command's value is kept only
-while it differs from your setting, so turning Copilot back to what your
-setting says follows the setting again; it is gone when DevHub quits, as
-`:setglobal`'s is. Off, DevHub asks Copilot's server for nothing (DevHub
-withholds the server), from DevHub's start when the setting says off.
+**On and off, per file.** Whether Copilot serves a file is one DevHub
+setting, `copilot.enabled`, resolved for that file as any of DevHub's
+settings is: the buffer's own value (`:setbuffer copilot.enabled false`),
+else its language's (`[language.markdown.copilot] enabled = false`, or
+`:setlanguage` / `:Copilot disable --language` for this run), else the
+global one (`[copilot] enabled`, or `:setglobal` / `:Copilot disable`),
+else on. A language's value goes before the global one, as VS Code's
+`"[markdown]"` overrides did: `:Copilot disable` leaves a language you
+turned on for itself on. DevHub gives Copilot's server a file only while
+the value is true for it (the manifest's `enabledBy`), so nothing is asked
+of the server for a file it is off for, and the language item says
+`copilot: オフ` there, with where it is set off. `:set copilot.enabled`
+says the value for the current file and its source. The commands' values
+are for this run, gone when DevHub quits; `--persist` on `:setglobal` or
+`:setlanguage` writes `editor-settings.toml`.
 
-**The language item** in the Editor's status bar says exactly one of, in
-this order: `off`; signed out (`You are not signed into GitHub.`, in the
-error colour: no suggestion is asked for); the server's warning; `working`
-(a suggestion is being made); the server's word for a file it ignores;
-`ready`. Its tooltip says how it is switched and why, and the usage.
+**The language item** in the Editor's status bar says, for a file
+Copilot is off for, `オフ` (DevHub's word, with where in its tooltip);
+otherwise exactly one of, in this order: signed out (`You are not signed
+into GitHub.`, in the error colour: no suggestion is asked for); the
+server's warning; `working` (a suggestion is being made); the server's
+word for a file it ignores; `ready`. Its tooltip says the usage.
 
 **The usage** is what Copilot's server answers for your account: the plan,
 for code completions, chat messages and premium requests the share used
@@ -70,11 +80,6 @@ the reset date; what the server does not give is said as not given. It is
 asked when Copilot's state changes while signed in (a sign-in, a warning),
 when the page opens, and on `:Copilot usage` or `u`; signed out there is
 none. It is shown in the language item's tooltip and on the page.
-
-Not here: turning Copilot off for one buffer or one language. DevHub can
-withhold a part's server only as a whole, and a part cannot tell in which
-Workspace's Editor the person is typing, so it cannot be done soundly
-here (`docs/design.md`).
 
 The keys are DevHub's (its Editor draws the ghost text for any language
 server that offers it).
@@ -90,16 +95,25 @@ version = "v0.3.0"   # a release tag; required
 Its own settings are DevHub's settings tree's, under `[copilot]` in your
 `editor-settings.toml` (beside `settings.toml`), not in the table above
 (DevHub refuses a `settings` key there). All four are yours alone: a
-Workspace's own files do not set them.
+Workspace's own files do not set them (unless you trust its folder).
+`enabled` also takes a value per language and per buffer.
 
 ```toml
 # editor-settings.toml
 [copilot]
-enabled = true            # false: off from DevHub's start (:Copilot enable turns it on for the run)
+enabled = true            # false: off for every file with no value of its own
 proxy = ""                # "http://proxy.example:8080", empty for none
 proxy_strict_ssl = true
 enterprise_uri = ""       # "https://example.ghe.com", empty for github.com
+
+[language.markdown.copilot]
+enabled = false           # off for Markdown, whatever [copilot] says
 ```
+
+It needs a DevHub whose extension settings take the language and buffer
+scopes and whose client serves a server per document (`enabledBy`).
+
+
 
 ## Developing
 

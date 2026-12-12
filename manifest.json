@@ -50,7 +50,8 @@
               "version": "${extension.version}"
             }
           },
-          "settings": { "http": { "proxyStrictSSL": true } }
+          "settings": { "http": { "proxyStrictSSL": true } },
+          "enabledBy": "enabled"
         }
       ]
     }
@@ -59,8 +60,9 @@
     "enabled": {
       "type": "boolean",
       "scope": "person",
+      "scopes": ["global", "language", "buffer"],
       "default": true,
-      "description": "Whether Copilot is on; off, DevHub asks its server for nothing (:Copilot enable, disable and toggle change it for this run)"
+      "description": "Whether Copilot serves a file: off, DevHub gives its server nothing of it. Set everywhere, for a language ([language.markdown.copilot] enabled = false) or for a buffer (:setbuffer copilot.enabled false); :Copilot enable, disable and toggle set it for this run"
     },
     "proxy": {
       "type": "string",

@@ -6,7 +6,11 @@
  * then the manifest's `settings` as `workspace/didChangeConfiguration`
  * through the part's `send` hooks; it answers `window/showDocument` (DevHub
  * opens the page in the Workspace's browser) and hands the part
- * `languages` over that process.
+ * `languages` over that process. `FakeSettings` is DevHub's settings
+ * layers for the extension's settings, resolved as DevHub's one resolver
+ * does (a language's value, this run's over the file's, before the global
+ * one); the stand-in gives the server a file only while the server's
+ * `enabledBy` setting is true for its language, as DevHub's client does.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -28,10 +32,70 @@ export const MANIFEST = JSON.parse(
         id: string;
         initializationOptions: Json;
         settings: Json;
+        enabledBy?: string;
       }[];
     };
   };
+  settings: {
+    [name: string]: { default: Json; scopes?: readonly string[] };
+  };
 };
+
+type Values = { [name: string]: Json };
+
+/** The extension's settings as DevHub layers them: the files and this run, each global and per language. */
+export class FakeSettings {
+  readonly file: { global: Values; languages: { [id: string]: Values } } = {
+    global: {},
+    languages: {},
+  };
+  readonly run: { global: Values; languages: { [id: string]: Values } } = {
+    global: {},
+    languages: {},
+  };
+  readonly #listeners = new Set<() => void>();
+
+  /** As `ctx.settings.get`: a language's value when it holds one, else the global one; this run's over the file's. */
+  get<T extends Json>(name: string, at?: { readonly languageId: string }): T {
+    const declared = MANIFEST.settings[name];
+    if (declared === undefined) throw new Error(`no setting ${name}`);
+    const language =
+      at !== undefined && (declared.scopes ?? []).includes("language")
+        ? (this.run.languages[at.languageId]?.[name] ??
+          this.file.languages[at.languageId]?.[name])
+        : undefined;
+    return (language ??
+      this.run.global[name] ??
+      this.file.global[name] ??
+      declared.default) as T;
+  }
+
+  /** As `ctx.settings.set`: this run's value, global or a language's. */
+  set(
+    name: string,
+    value: boolean | number | string | undefined,
+    at?: { readonly languageId: string },
+  ): Promise<void> {
+    const values =
+      at === undefined
+        ? this.run.global
+        : (this.run.languages[at.languageId] ??= {});
+    if (value === undefined) delete values[name];
+    else values[name] = value;
+    this.changed();
+    return Promise.resolve();
+  }
+
+  /** A file changed (the test wrote one): told as DevHub tells it. */
+  changed(): void {
+    for (const fn of this.#listeners) fn();
+  }
+
+  onDidChange(fn: () => void): Disposable {
+    this.#listeners.add(fn);
+    return { dispose: () => this.#listeners.delete(fn) };
+  }
+}
 
 function filled(value: Json, devhub: string): Json {
   if (typeof value === "string")
@@ -64,10 +128,18 @@ export class DevHubStandIn {
   /** Every `setStatus` the part made, in order. */
   readonly statuses: (ServerStatus | undefined)[] = [];
 
+  /** The settings DevHub resolves the server's gate by (`enabledBy`). */
+  readonly settings: FakeSettings;
+
   constructor(
     program: string,
-    options: { readonly env?: NodeJS.ProcessEnv; readonly stderr?: boolean } = {},
+    options: {
+      readonly env?: NodeJS.ProcessEnv;
+      readonly stderr?: boolean;
+      readonly settings?: FakeSettings;
+    } = {},
   ) {
+    this.settings = options.settings ?? new FakeSettings();
     this.#child = spawn(process.execPath, [program, "--stdio"], {
       stdio: ["pipe", "pipe", options.stderr === false ? "ignore" : "inherit"],
       ...(options.env === undefined ? {} : { env: options.env }),
@@ -167,12 +239,17 @@ export class DevHubStandIn {
   }
 
   /**
-   * The page asking for ghost text at a key, as DevHub's does: only while
-   * the part has not withheld the server (`serving: false`), as
-   * `lsp/provides` then names no feature. `undefined`: nothing was asked.
+   * The page asking for ghost text at a key in a file of `languageId`, as
+   * DevHub's does: only while the part has not withheld the server
+   * (`serving: false`), as `lsp/provides` then names no feature, and while
+   * the server's `enabledBy` setting is true for the file (else DevHub
+   * never gave it the file). `undefined`: nothing was asked.
    */
-  async typed(uri: string): Promise<Json | undefined> {
+  async typed(uri: string, languageId = "python"): Promise<Json | undefined> {
     if (this.statuses.at(-1)?.serving === false) return undefined;
+    const gate = MANIFEST.parts.ui.servers[0]!.enabledBy;
+    if (gate !== undefined && this.settings.get(gate, { languageId }) !== true)
+      return undefined;
     return this.request("textDocument/inlineCompletion", {
       textDocument: { uri, version: 1 },
       position: { line: 0, character: 0 },

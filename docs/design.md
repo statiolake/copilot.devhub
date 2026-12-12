@@ -23,7 +23,7 @@ DevHub's design of it is the "Copilot" section of DevHub's
 | Ghost text: asking for it while typing (75 ms after the last key, one cursor), drawing it, `<Tab>` accept, `<D-Right>` accept a word, `<M-]>`/`<M-[>` (and `<D-]>`/`<D-[>`) cycle, `<C-]>` dismiss, cancel on a move or leaving insert mode, `.` repeating accepted text, running the accepted item's `command` | DevHub (CP1) | It is the Editor's surface: any server with `textDocument/inlineCompletion` gets it |
 | Running the server, syncing every Editor's documents to it, `initialize` with the manifest's options, `window/showDocument`, `window/showMessageRequest` | DevHub (LS14, and the host API below) | DevHub's LSP client does this for every server |
 | `didChangeStatus` read and said; on and off; the usage (`checkQuota`); sign-in and sign-out; `didShowCompletion`/`didPartiallyAcceptCompletion`; `didFocus`; the proxy and GitHub Enterprise settings | here (`src/ui/`) | They are Copilot's own messages and choices |
-| Withholding a server: asking it for nothing while its part says so (`setStatus` `serving: false`) | DevHub | Any part's server may need it (a sign-in it lacks, a person's off) |
+| Withholding a server: asking it for nothing while its part says so (`setStatus` `serving: false`, signed out), and per document while the setting its manifest names (`enabledBy`) is false for it | DevHub | Any part's server may need it (a sign-in it lacks, a person's off for a file) |
 
 ## Where it runs
 
@@ -55,45 +55,55 @@ as any question is. The extension's own log lines never carry it.
 
 ## On and off
 
-Copilot is on or off, one fact for all of DevHub, level-triggered:
+Copilot is on or off **per file**, and it is not this extension's fact:
+it is DevHub's setting `copilot.enabled`, declared in the manifest with
+the scopes `global`, `language` and `buffer`, and named by the server as
+its gate (`"enabledBy": "enabled"`). So:
 
-- **Its value** is the run's, else the person's setting `enabled`
-  (`[copilot] enabled` in `editor-settings.toml`, on by default): the layering
-  of DevHub's own settings, `:setglobal`'s value over the file's.
-  `:Copilot enable`, `disable` and `toggle` (palette entries too, so a
-  key can be bound to `ext:statiolake/copilot.devhub:<id>`) set the run's
-  value, which is kept only while it differs from the setting's: the
-  invariant is held on both sides, a command that sets the setting's own
-  value and a setting changed to the run's drop it, so the setting is
-  followed again. It is in memory: gone when DevHub quits.
-- **Off withholds the server** (`serving: false`): DevHub asks it for
-  nothing, ghost text included, as for a server signed out. The part is
-  started with DevHub (`startup`) and says it at once, so an off from the
-  settings holds before the server's first document.
+- **Its value for a file** is DevHub's one resolver's: the buffer's own
+  (`:setbuffer copilot.enabled false`), else the file's language's (this
+  run's, `:setlanguage`, over `[language.<id>.copilot] enabled` in
+  `editor-settings.toml`), else the global one (this run's, `:setglobal`,
+  over `[copilot] enabled`), else the default, on. A language's value goes
+  before the global one, as VS Code's `"[markdown]"` overrides did.
+- **DevHub serves by it, level-triggered**: its LSP client gives the
+  server a document only while the value is true for it (`didOpen` when
+  it turns true, `didClose` when it turns false), so nothing is asked of
+  the server for a file it is off for, ghost text included. The language
+  item says `copilot: オフ` for such a file, with where it is set off.
+- **`:Copilot enable|disable|toggle`** (palette entries too, so a key can
+  be bound to `ext:statiolake/copilot.devhub:<id>`) are thin wrappers over
+  DevHub's settings (`ctx.settings.set`): everywhere, `:setglobal
+  copilot.enabled`; with `--language`, the current file's language,
+  `:setlanguage copilot.enabled`; `toggle` turns over the value in effect
+  there. These are the VS Code-era DevHub dashboard's two switches,
+  everywhere and for the active language. They are for this run, as
+  `:setglobal`'s are; `--persist` on DevHub's own commands writes the
+  file. `:Copilot disable` says when the current file's language keeps a
+  value of its own.
+- **The part holds no switch**: no run-time store of its own, no
+  `serving: false` for off. It reads the value for the current file from
+  `ui.active()`'s settings (with its source) to show it on its page and in
+  `:Copilot status`, and the global and language values from
+  `ctx.settings.get`. `serving: false` stays for what is server-wide:
+  signed out.
 
-Not here: off for one buffer or one language (`github.copilot.enable`'s
-map in VS Code, the VS Code-era DevHub's per-language checkboxes). DevHub
-withholds a part's server only as a whole, and the current buffer is not
-one thing a `ui` part can know: it hears each Workspace's Editor's
-current window (`ui.onDidChangeActive`), not which Workspace's Editor the
-person types in, so withholding the server by "the current buffer" would
-withhold or serve the wrong one when the person moves between Workspaces.
-Doing it soundly needs DevHub to withhold a server per document (its LSP
-client already says what each document is provided, `lsp/provides`), and
-extension settings with DevHub's buffer scope (`:setbuffer`), which they
-do not have: their values live only in the settings tree.
+Snooze (the VS Code dashboard's "Snooze 5 min") is not built: it is a
+timed run-time value that undoes itself, which DevHub's settings layers do
+not hold (a run value stays until changed), and a part's timer setting
+and unsetting `copilot.enabled` would lose a value the person set
+meanwhile. It would want a layer of its own; nothing here needs it yet.
 
 ## Status
 
-One rule turns the server's `didChangeStatus` (its last), the switch and
-the usage into the Editor's language item (`languages.setStatus`,
+One rule turns the server's `didChangeStatus` (its last) and the usage
+into the Editor's language item (`languages.setStatus`,
 `itemStatus` in `src/ui/status.ts`), set again whenever any of them
 changes (a word that did not change is not sent again). Exactly one of,
 in this order:
 
 | When | The item | The server |
 | --- | --- | --- |
-| off | `copilot: off` | withheld |
 | `Error` ("not authorized and authenticated") | `copilot: You are not signed into GitHub.`, error colour | withheld: DevHub asks nothing, rather than fail at each key |
 | `Warning` | the message, warning colour | asked |
 | `busy` (`Normal` or `Inactive`) | `copilot: working` | asked |
@@ -103,8 +113,8 @@ in this order:
 The server says `busy` while a completion is in flight (its
 `trackCompletionJob`: true when the first starts, false when the last
 ends), so `working` is the ghost text being made. The tooltip (`detail`)
-says what the text does not: how to sign in, what the server says while
-Copilot is off, the switch and its source, and the usage. The status's
+says what the text does not: how to sign in, and the usage. Off for a
+file is DevHub's word, not this rule's (above). The status's
 own `command` (a sign in, a quota page), when it has one, is a button on
 the page.
 
@@ -164,10 +174,8 @@ again on each change.
   Editor does not have (edits away from the cursor, a diff presentation).
 - **Panel completions** (`textDocument/copilotPanelCompletion`).
 - **Chat** and the ACP mode.
-- **Off per buffer or per language, `debounce_ms`**: each needs DevHub's
-  Editor to ask, or not, per buffer or language ([On and off](#on-and-off));
-  today the 75 ms debounce is fixed in DevHub and a part can only withhold
-  its server as a whole.
+- **`debounce_ms`**: the 75 ms debounce is fixed in DevHub's Editor.
+- **Snooze** ([On and off](#on-and-off)).
 
 ## Tests
 

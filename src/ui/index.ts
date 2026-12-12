@@ -2,9 +2,9 @@
  * Copilot's `ui` part: a Worker of DevHub's UI part runner, listed to start
  * with DevHub (`startup`) so that it hears the server's first status; a
  * DevHub that starts it only when it is first used (its page, a command)
- * has it ask the server instead (`Copilot.probe`); started with DevHub, it
- * also withholds the server from its start when Copilot is off. One
- * `Copilot` for all of DevHub (its server is DevHub's, on this Mac), the
+ * has it ask the server instead (`Copilot.probe`). Whether a file is
+ * served is DevHub's, by the setting `enabled` (the manifest's
+ * `enabledBy`). One `Copilot` for all of DevHub (its server is DevHub's, on this Mac), the
  * `:Copilot` commands and palette entries, and a page per Editor that
  * opens it.
  */
@@ -25,7 +25,8 @@ const part: PartModule = {
       ask: (question, answers) => ctx.ui.ask(question, answers),
       onDidChangeActive: (fn) => ctx.ui.onDidChangeActive(fn),
       copy: (text) => ctx.clipboard.write(text),
-      setting: (name) => ctx.settings.get(name),
+      setting: (name, at) => ctx.settings.get(name, at),
+      setSetting: (name, value, at) => ctx.settings.set(name, value, at),
       onDidChangeSettings: (fn) => ctx.settings.onDidChange(fn),
       log: ctx.log,
     });
@@ -41,20 +42,25 @@ const part: PartModule = {
         return run();
       });
     };
+    // The switches: everywhere, or `--language` for the current file's.
+    const switched = (id: string, to: boolean | "toggle"): void => {
+      ctx.commands.register(id, (args) => {
+        const language = args.length === 1 && args[0] === "--language";
+        if (args.length > 0 && !language)
+          throw new Error(
+            `:Copilot ${id} takes only --language, not ${args.join(" ")}`,
+          );
+        return copilot.setEnabled(to, language ? "language" : "everywhere");
+      });
+    };
     command("status", () => {
       ctx.ui.notify("info", copilot.describe());
     });
     command("signin", () => copilot.signIn());
     command("signout", () => copilot.signOut());
-    command("enable", () => {
-      copilot.setOn(true);
-    });
-    command("disable", () => {
-      copilot.setOn(false);
-    });
-    command("toggle", () => {
-      copilot.setOn(!copilot.on.on);
-    });
+    switched("enable", true);
+    switched("disable", false);
+    switched("toggle", "toggle");
     command("usage", () => copilot.usage());
 
     ctx.pages.onOpen((page) => {

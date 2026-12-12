@@ -5,12 +5,15 @@
  * documents to it, asks it for ghost text and draws it; this is what is
  * Copilot's own:
  *
- * - **On and off.** Copilot is on or off, one fact: the run's value
- *   (`:Copilot enable|disable|toggle`, kept only while it differs from the
- *   settings') else the person's setting `enabled`. Off withholds the
- *   server (`serving: false`): DevHub asks it for nothing.
- * - **Status.** The server's `didChangeStatus`, the switch and the usage
- *   become the language item's word by one rule (`itemStatus`,
+ * - **On and off.** One DevHub setting, `enabled`, the server's gate (the
+ *   manifest's `enabledBy`): DevHub gives the server a file only while its
+ *   value for that file is true (its buffer's, its language's, or the
+ *   global one), and says where it is off. This part holds no switch of
+ *   its own: `:Copilot enable|disable|toggle` set the setting's value for
+ *   this run, everywhere or (`--language`) for the current file's
+ *   language (`setEnabled`), as `:setglobal` and `:setlanguage` do.
+ * - **Status.** The server's `didChangeStatus` and the usage become the
+ *   language item's word by one rule (`itemStatus`,
  *   `status.ts`), set again whenever any of them changes, and the page's.
  *   A part that starts after the server said it asks (`checkStatus`,
  *   `probe`).
@@ -81,7 +84,14 @@ export interface Deps {
   ): Promise<T | undefined>;
   onDidChangeActive(fn: (active: ActiveEditor | undefined) => void): Disposable;
   copy(text: string): Promise<void>;
-  setting<T extends Json>(name: string): T;
+  /** A setting's value: global, or (`at`) for a language's files. */
+  setting<T extends Json>(name: string, at?: { readonly languageId: string }): T;
+  /** Set a setting's value for this run, global or (`at`) a language's (`settings.set`). */
+  setSetting(
+    name: string,
+    value: boolean,
+    at?: { readonly languageId: string },
+  ): Promise<void>;
   onDidChangeSettings(fn: () => void): Disposable;
   readonly log: Log;
 }
@@ -100,10 +110,12 @@ export interface CopilotState {
   readonly running: boolean;
   readonly status: CopilotStatus | undefined;
   readonly signIn: DeviceFlow | undefined;
-  /** Whether Copilot is on, and which value says so. */
+  /** Whether Copilot is on, for the current file and everywhere. */
   readonly on: Switch;
   readonly usage: Usage;
 }
+
+const onOff = (on: boolean): string => (on ? "on" : "off");
 
 function failureText(failure: unknown): string {
   return failure instanceof Error ? failure.message : String(failure);
@@ -117,8 +129,6 @@ export class Copilot {
   #status: CopilotStatus | undefined;
   #signIn: DeviceFlow | undefined;
   #active: ActiveEditor | undefined;
-  /** The run's value of the switch; kept only while it differs from the settings'. */
-  #run: boolean | undefined;
   #usage: Usage = { kind: "none" };
   /** The last `checkQuota` asked: an older answer is not taken. */
   #usageAsked = 0;
@@ -151,10 +161,10 @@ export class Copilot {
       deps.onDidChangeActive((active) => {
         this.#active = active;
         this.#focus();
+        // Its value of `enabled` is the switch the page shows.
+        this.#changed();
       }),
       deps.onDidChangeSettings(() => {
-        // The run's value is kept only while it differs from the settings'.
-        if (this.#run === this.#setting()) this.#run = undefined;
         this.#changed();
         if (!this.#running) return;
         languages.sendNotification(SERVER, "workspace/didChangeConfiguration", {
@@ -162,8 +172,6 @@ export class Copilot {
         });
       }),
     );
-    // Off from the start withholds the server before it starts.
-    this.#publish();
   }
 
   get state(): CopilotState {
@@ -176,22 +184,72 @@ export class Copilot {
     };
   }
 
-  /** Whether Copilot is on: the run's value, else the person's setting. */
+  /**
+   * Whether Copilot is on: for the current file, as DevHub resolves
+   * `enabled` for it (`ActiveEditor.settings`, with where it comes from),
+   * and everywhere (the global value).
+   */
   get on(): Switch {
-    return this.#run === undefined
-      ? { on: this.#setting(), source: "settings" }
-      : { on: this.#run, source: "run" };
+    const everywhere = this.#deps.setting<boolean>("enabled");
+    const active = this.#active;
+    if (active === undefined) return { on: everywhere, everywhere };
+    const own = active.settings?.["enabled"];
+    return {
+      on:
+        typeof own?.value === "boolean"
+          ? own.value
+          : this.#deps.setting<boolean>("enabled", {
+              languageId: active.languageId,
+            }),
+      everywhere,
+      language: active.languageId,
+      ...(own === undefined ? {} : { from: own.from }),
+    };
   }
 
   /**
-   * Turn Copilot on or off for this run (`:Copilot enable|disable|toggle`):
-   * the run's value, dropped when it is the settings' own, so the settings
-   * are followed again. Said.
+   * `:Copilot enable|disable|toggle`: the setting `enabled` for this run,
+   * everywhere (`:setglobal copilot.enabled`) or for the current file's
+   * language (`--language`, `:setlanguage copilot.enabled`); `toggle`
+   * turns over the value in effect there. As the VS Code-era dashboard's
+   * two switches: everywhere, and for the current language, which goes
+   * before everywhere's. Said.
    */
-  setOn(on: boolean): void {
-    this.#run = on === this.#setting() ? undefined : on;
-    this.#changed();
-    this.#deps.notify("info", `Copilot: ${switchText(this.on)}`);
+  async setEnabled(
+    to: boolean | "toggle",
+    where: "everywhere" | "language",
+  ): Promise<void> {
+    if (where === "everywhere") {
+      const on = to === "toggle" ? !this.#deps.setting<boolean>("enabled") : to;
+      await this.#deps.setSetting("enabled", on);
+      const language = this.#active?.languageId;
+      const own =
+        language === undefined
+          ? on
+          : this.#deps.setting<boolean>("enabled", { languageId: language });
+      this.#deps.notify(
+        "info",
+        `Copilot: ${onOff(on)} everywhere, for this run${
+          language !== undefined && own !== on
+            ? ` (${language} has its own value: ${onOff(own)}; :Copilot ${on ? "enable" : "disable"} --language)`
+            : ""
+        }`,
+      );
+      return;
+    }
+    const language = this.#active?.languageId;
+    if (language === undefined)
+      throw new Error(
+        "no file is current in an Editor: --language is the current file's language",
+      );
+    const at = { languageId: language };
+    const on =
+      to === "toggle" ? !this.#deps.setting<boolean>("enabled", at) : to;
+    await this.#deps.setSetting("enabled", on, at);
+    this.#deps.notify(
+      "info",
+      `Copilot: ${onOff(on)} for ${language}, for this run`,
+    );
   }
 
   /**
@@ -424,11 +482,6 @@ export class Copilot {
       void this.refreshUsage();
   }
 
-  /** The person's setting `enabled`. */
-  #setting(): boolean {
-    return this.#deps.setting<boolean>("enabled");
-  }
-
   #setUsage(usage: Usage): void {
     this.#usage = usage;
     this.#changed();
@@ -436,7 +489,7 @@ export class Copilot {
 
   /** The language item's word, by the one rule, when it is not what it was. */
   #publish(): void {
-    const word = itemStatus(this.#status, this.on, this.#usage);
+    const word = itemStatus(this.#status, this.#usage);
     const json = JSON.stringify(word ?? null);
     if (json === this.#published) return;
     // Nothing said yet, and nothing to say: DevHub's default stands.

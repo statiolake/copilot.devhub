@@ -55,6 +55,7 @@ describe.runIf(RUN)("GitHub's Copilot language server", () => {
       copy: () => Promise.resolve(),
       setting: ((name: string) =>
         name === "proxy_strict_ssl" || name === "enabled" ? true : "") as never,
+      setSetting: () => Promise.resolve(),
       onDidChangeSettings: () => none,
       log: { info: () => undefined, error: (text) => logged.push(text) },
     });

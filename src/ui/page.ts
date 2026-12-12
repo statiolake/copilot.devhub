@@ -9,8 +9,10 @@
  * - **Otherwise**: the status in its tone; `s` signs in, `S` signs out,
  *   and the status's own command (the server's title) on `r`.
  *
- * And always: whether Copilot is on and which value says so (`e` turns it
- * on or off for this run), and, once the server runs, its usage: the
+ * And always: whether Copilot is on for the current file and everywhere,
+ * and where the file's value comes from (`e` turns it on or off
+ * everywhere, `l` for the current file's language, for this run), and,
+ * once the server runs, its usage: the
  * plan, each kind's share used as a bar, the reset date (`u` asks again).
  */
 import type { Disposable, Page, PageNode, Role } from "@devhub/api";
@@ -26,6 +28,7 @@ export const ACTION = {
   cancelSignIn: "cancelSignIn",
   statusCommand: "statusCommand",
   toggle: "toggle",
+  toggleLanguage: "toggleLanguage",
   refreshUsage: "refreshUsage",
 } as const;
 
@@ -47,9 +50,19 @@ function switchRegions(state: CopilotState): PageNode[] {
         {
           kind: "button",
           action: ACTION.toggle,
-          label: state.on.on ? "Turn off" : "Turn on",
+          label: state.on.everywhere ? "Turn off everywhere" : "Turn on everywhere",
           key: "e",
         },
+        ...(state.on.language === undefined
+          ? []
+          : [
+              {
+                kind: "button" as const,
+                action: ACTION.toggleLanguage,
+                label: `Turn ${state.on.on ? "off" : "on"} for ${state.on.language}`,
+                key: "l",
+              },
+            ]),
       ],
     },
   ];
@@ -259,8 +272,9 @@ export class CopilotPage {
       case ACTION.statusCommand:
         return this.#copilot.runStatusCommand();
       case ACTION.toggle:
-        this.#copilot.setOn(!this.#copilot.on.on);
-        return;
+        return this.#copilot.setEnabled("toggle", "everywhere");
+      case ACTION.toggleLanguage:
+        return this.#copilot.setEnabled("toggle", "language");
       case ACTION.refreshUsage:
         await this.#copilot.refreshUsage();
         return;

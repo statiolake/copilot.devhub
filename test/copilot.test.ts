@@ -19,11 +19,12 @@ import {
   itemStatus,
   readStatus,
   statusOfCheck,
+  switchText,
   type CopilotStatus,
   type Switch,
 } from "../src/ui/status.js";
 import { fileUri } from "../src/ui/uri.js";
-import { DevHubStandIn, MANIFEST } from "./devhub.js";
+import { DevHubStandIn, FakeSettings, MANIFEST } from "./devhub.js";
 
 const FAKE = new URL("fakeServer.mjs", import.meta.url).pathname;
 
@@ -33,25 +34,20 @@ interface Seen {
   copied: string[];
   logged: string[];
   active?: (active: ActiveEditor | undefined) => void;
-  settings: Record<string, Json>;
-  settingsChanged?: () => void;
+  settings: FakeSettings;
 }
 
 function deps(
   languages: Deps["languages"],
   answer: "open" | "cancel" = "open",
+  settings: FakeSettings = new FakeSettings(),
 ): { deps: Deps; seen: Seen } {
   const seen: Seen = {
     notified: [],
     asked: [],
     copied: [],
     logged: [],
-    settings: {
-      enabled: true,
-      proxy: "",
-      proxy_strict_ssl: true,
-      enterprise_uri: "",
-    },
+    settings,
   };
   const none: Disposable = { dispose: () => undefined };
   return {
@@ -71,11 +67,12 @@ function deps(
         seen.copied.push(text);
         return Promise.resolve();
       },
-      setting: <T extends Json>(name: string) => seen.settings[name] as T,
-      onDidChangeSettings: (fn) => {
-        seen.settingsChanged = fn;
-        return none;
-      },
+      setting: <T extends Json>(
+        name: string,
+        at?: { readonly languageId: string },
+      ) => settings.get<T>(name, at),
+      setSetting: (name, value, at) => settings.set(name, value, at),
+      onDidChangeSettings: (fn) => settings.onDidChange(fn),
       log: {
         info: (text) => seen.logged.push(text),
         error: (text) => seen.logged.push(`error: ${text}`),
@@ -84,7 +81,11 @@ function deps(
   };
 }
 
-const active = (file: string): ActiveEditor => ({
+const active = (
+  file: string,
+  languageId = "python",
+  settings: ActiveEditor["settings"] = {},
+): ActiveEditor => ({
   workspace: {
     id: "w",
     label: "w",
@@ -92,10 +93,11 @@ const active = (file: string): ActiveEditor => ({
     machine: { kind: "local" },
   } as never,
   file,
-  languageId: "python",
+  languageId,
   version: 1,
   selections: [],
   mode: "insert",
+  settings,
 });
 
 let devhub: DevHubStandIn | undefined;
@@ -136,7 +138,6 @@ describe("Copilot against a fake of its server", () => {
       tone: "error",
       detail: [
         "Sign in with :Copilot signin",
-        "On (your settings: [copilot] enabled)",
         "Usage: sign in to see it",
       ].join("\n"),
       serving: false,
@@ -173,7 +174,6 @@ describe("Copilot against a fake of its server", () => {
         text: "ready",
         tone: "info",
         detail: [
-          "On (your settings: [copilot] enabled)",
           "Plan: free",
           "Code completions: 25% used",
           "Chat messages: 10% used",
@@ -230,9 +230,9 @@ describe("Copilot against a fake of its server", () => {
       acceptedLength: 6,
     });
     seen.active?.(undefined);
-    seen.settings["proxy"] = "http://proxy:8080";
-    seen.settings["enterprise_uri"] = "https://example.ghe.com";
-    seen.settingsChanged?.();
+    seen.settings.file.global["proxy"] = "http://proxy:8080";
+    seen.settings.file.global["enterprise_uri"] = "https://example.ghe.com";
+    seen.settings.changed();
     const told = async () =>
       (await devhub!.received()).filter((one) =>
         [
@@ -270,38 +270,27 @@ describe("Copilot against a fake of its server", () => {
     copilot.dispose();
   });
 
-  it("off withholds the server from the start, so nothing is asked; on again, it is, and it says it works", async () => {
-    devhub = new DevHubStandIn(FAKE);
-    const { deps: d, seen } = deps(devhub.languages);
-    seen.settings["enabled"] = false;
+  it("is off and on per file by the setting enabled, as the VS Code-era settings said: off everywhere, on for TypeScript; the part holds no switch of its own", async () => {
+    const settings = new FakeSettings();
+    // `[copilot] enabled = false`, `[language.typescript.copilot] enabled = true`.
+    settings.file.global["enabled"] = false;
+    settings.file.languages["typescript"] = { enabled: true };
+    devhub = new DevHubStandIn(FAKE, { settings });
+    const { deps: d, seen } = deps(devhub.languages, "open", settings);
     const copilot = new Copilot(d);
-    // Said, and withheld, before the server has started.
-    expect(devhub.statuses).toEqual([
-      expect.objectContaining({ text: "off", serving: false }),
-    ]);
+    // Nothing said before the server speaks: off is DevHub's word, per file.
+    expect(devhub.statuses).toEqual([]);
     await devhub.start("9.9.9");
     await copilot.signIn();
     await expect.poll(() => copilot.state.status?.kind).toBe("Normal");
-    expect(devhub.statuses.at(-1)).toEqual(
-      expect.objectContaining({ text: "off", serving: false }),
-    );
+    // The server is not withheld as a whole: it serves the files it is on for.
+    expect(devhub.statuses.at(-1)?.serving).toBeUndefined();
     const asked = async () =>
       (await devhub!.received()).filter(
         (one) => one.method === "textDocument/inlineCompletion",
       ).length;
-    expect(await devhub.typed("file:///w/a.py")).toBeUndefined();
-    expect(await asked()).toBe(0);
-
-    // On for this run: served, and busy while a suggestion is made.
-    copilot.setOn(true);
-    expect(seen.notified.at(-1)).toEqual([
-      "info",
-      "Copilot: On for this run (:Copilot enable); your settings say off",
-    ]);
-    expect(devhub.statuses.at(-1)).toEqual(
-      expect.objectContaining({ text: "ready" }),
-    );
-    expect(await devhub.typed("file:///w/a.py")).toEqual({
+    expect(await devhub.typed("file:///w/a.py", "python")).toBeUndefined();
+    expect(await devhub.typed("file:///w/a.ts", "typescript")).toEqual({
       items: [expect.objectContaining({ insertText: "return a + b" })],
     });
     expect(await asked()).toBe(1);
@@ -309,26 +298,62 @@ describe("Copilot against a fake of its server", () => {
       .poll(() => devhub!.statuses.map((one) => one?.text))
       .toEqual(expect.arrayContaining(["working"]));
     await expect.poll(() => devhub!.statuses.at(-1)?.text).toBe("ready");
+
+    // The switch is DevHub's value for the current file, with its source.
+    seen.active?.(
+      active("/w/a.ts", "typescript", {
+        enabled: { value: true, from: "typescript, editor-settings.toml" },
+      }),
+    );
+    expect(copilot.on).toEqual({
+      on: true,
+      everywhere: false,
+      language: "typescript",
+      from: "typescript, editor-settings.toml",
+    });
     expect(copilot.describe()).toBe(
-      "Copilot: Normal. On for this run (:Copilot enable); your settings say off",
+      "Copilot: Normal. On for this typescript file (typescript, editor-settings.toml); off everywhere",
     );
 
-    // Off again is the settings' own value: they are followed again.
-    copilot.setOn(false);
-    expect(copilot.on).toEqual({ on: false, source: "settings" });
-    expect(await devhub.typed("file:///w/a.py")).toBeUndefined();
-    seen.settings["enabled"] = true;
-    seen.settingsChanged?.();
-    expect(copilot.on).toEqual({ on: true, source: "settings" });
-    expect(devhub.statuses.at(-1)?.serving).toBeUndefined();
+    // :Copilot enable: everywhere, for this run (`:setglobal`).
+    await copilot.setEnabled(true, "everywhere");
+    expect(settings.run.global).toEqual({ enabled: true });
+    expect(seen.notified.at(-1)).toEqual([
+      "info",
+      "Copilot: on everywhere, for this run",
+    ]);
+    expect(await devhub.typed("file:///w/a.py", "python")).toBeDefined();
 
-    // A run's value the settings come to say is theirs again.
-    copilot.setOn(false);
-    expect(copilot.on).toEqual({ on: false, source: "run" });
-    seen.settings["enabled"] = false;
-    seen.settingsChanged?.();
-    expect(copilot.on).toEqual({ on: false, source: "settings" });
-    expect(await asked()).toBe(1);
+    // :Copilot disable --language in a Markdown file: that language only.
+    seen.active?.(active("/w/README.md", "markdown"));
+    await copilot.setEnabled(false, "language");
+    expect(settings.run.languages).toEqual({ markdown: { enabled: false } });
+    expect(seen.notified.at(-1)).toEqual([
+      "info",
+      "Copilot: off for markdown, for this run",
+    ]);
+    expect(await devhub.typed("file:///w/README.md", "markdown")).toBeUndefined();
+    expect(await devhub.typed("file:///w/a.py", "python")).toBeDefined();
+
+    // Off everywhere leaves a language's own value standing, and says so.
+    seen.active?.(active("/w/a.ts", "typescript"));
+    await copilot.setEnabled("toggle", "everywhere");
+    expect(settings.run.global).toEqual({ enabled: false });
+    expect(seen.notified.at(-1)).toEqual([
+      "info",
+      "Copilot: off everywhere, for this run (typescript has its own value: on; :Copilot disable --language)",
+    ]);
+    expect(await devhub.typed("file:///w/a.ts", "typescript")).toBeDefined();
+    expect(await devhub.typed("file:///w/a.py", "python")).toBeUndefined();
+    await copilot.setEnabled("toggle", "language");
+    expect(settings.run.languages["typescript"]).toEqual({ enabled: false });
+    expect(await devhub.typed("file:///w/a.ts", "typescript")).toBeUndefined();
+
+    // --language needs a current file.
+    seen.active?.(undefined);
+    await expect(copilot.setEnabled(false, "language")).rejects.toThrow(
+      "no file is current in an Editor",
+    );
     expect(seen.logged).toEqual([]);
     copilot.dispose();
   });
@@ -382,7 +407,7 @@ describe("Copilot against a fake of its server", () => {
     copilot.dispose();
   });
 
-  it("has :Copilot enable, disable, toggle and usage as commands, which take no words", async () => {
+  it("has :Copilot enable, disable, toggle (everywhere, or --language) and usage as commands", async () => {
     // A server not running yet (DevHub refuses requests): only the switch speaks.
     const statuses: (ServerStatus | undefined)[] = [];
     const languages = {
@@ -397,21 +422,25 @@ describe("Copilot against a fake of its server", () => {
     const commands = new Map<string, (args: readonly string[]) => unknown>();
     const notified: string[] = [];
     const none: Disposable = { dispose: () => undefined };
-    const settings: Record<string, Json> = {
-      enabled: true,
-      proxy: "",
-      proxy_strict_ssl: true,
-      enterprise_uri: "",
-    };
+    const settings = new FakeSettings();
+    let tellActive: ((active: ActiveEditor | undefined) => void) | undefined;
     await activate({
       languages,
       ui: {
         notify: (_kind: string, text: string) => notified.push(text),
         ask: () => Promise.resolve(undefined),
-        onDidChangeActive: () => none,
+        onDidChangeActive: (fn: (active: ActiveEditor | undefined) => void) => {
+          tellActive = fn;
+          return none;
+        },
       },
       clipboard: { write: () => Promise.resolve() },
-      settings: { get: (name: string) => settings[name], onDidChange: () => none },
+      settings: {
+        get: (name: string, at?: { languageId: string }) => settings.get(name, at),
+        set: (name: string, value: boolean, at?: { languageId: string }) =>
+          settings.set(name, value, at),
+        onDidChange: (fn: () => void) => settings.onDidChange(fn),
+      },
       commands: {
         register: (id: string, run: (args: readonly string[]) => unknown) => {
           commands.set(id, run);
@@ -430,25 +459,37 @@ describe("Copilot against a fake of its server", () => {
     expect(manifest.command.palette.map((one) => one.id).sort()).toEqual(
       [...commands.keys()].sort(),
     );
-    expect(statuses).toEqual([]);
     await commands.get("toggle")!([]);
-    expect(statuses.at(-1)).toEqual(
-      expect.objectContaining({ text: "off", serving: false }),
-    );
     await commands.get("toggle")!([]);
     await commands.get("disable")!([]);
+    expect(settings.run.global).toEqual({ enabled: false });
+    await expect(commands.get("disable")!(["--language"])).rejects.toThrow(
+      "no file is current in an Editor",
+    );
+    tellActive?.(active("/w/notes.md", "markdown"));
     await commands.get("enable")!([]);
+    await commands.get("disable")!(["--language"]);
+    await commands.get("toggle")!(["--language"]);
+    expect(settings.run).toEqual({
+      global: { enabled: true },
+      languages: { markdown: { enabled: true } },
+    });
     expect(notified).toEqual([
-      "Copilot: Off for this run (:Copilot disable); your settings say on",
-      "Copilot: On (your settings: [copilot] enabled)",
-      "Copilot: Off for this run (:Copilot disable); your settings say on",
-      "Copilot: On (your settings: [copilot] enabled)",
+      "Copilot: off everywhere, for this run",
+      "Copilot: on everywhere, for this run",
+      "Copilot: off everywhere, for this run",
+      "Copilot: on everywhere, for this run",
+      "Copilot: off for markdown, for this run",
+      "Copilot: on for markdown, for this run",
     ]);
     expect(() => commands.get("disable")!(["buffer"])).toThrow(
-      ":Copilot disable takes no words, not buffer",
+      ":Copilot disable takes only --language, not buffer",
     );
-    // On, and not running: nothing to say, DevHub's default.
-    expect(statuses.at(-1)).toBeUndefined();
+    expect(() => commands.get("status")!(["x"])).toThrow(
+      ":Copilot status takes no words, not x",
+    );
+    // Not running: nothing to say, DevHub's default; on and off are DevHub's to say.
+    expect(statuses).toEqual([]);
     await expect(commands.get("usage")!([])).rejects.toThrow(
       "Copilot's server is not running",
     );
@@ -478,7 +519,7 @@ describe("Copilot against a fake of its server", () => {
     await copilot.probe();
     expect(copilot.state.running).toBe(true);
     expect(copilot.describe()).toBe(
-      "Copilot: You are not signed into GitHub. On (your settings: [copilot] enabled)",
+      "Copilot: You are not signed into GitHub. On everywhere",
     );
     expect(devhub.statuses.at(-1)).toEqual(
       expect.objectContaining({
@@ -528,35 +569,21 @@ describe("the pieces", () => {
   });
 
   it("say exactly one state in the language item, by one rule", () => {
-    const on: Switch = { on: true, source: "settings" };
-    const off: Switch = { on: false, source: "run" };
     const none: Usage = { kind: "none" };
     const status = (
       kind: CopilotStatus["kind"],
       busy = false,
       message = "",
     ): CopilotStatus => ({ kind, busy, message });
-    const word = (
-      one: CopilotStatus | undefined,
-      sw: Switch = on,
-      usage: Usage = none,
-    ) => {
-      const said = itemStatus(one, sw, usage);
+    const word = (one: CopilotStatus | undefined, usage: Usage = none) => {
+      const said = itemStatus(one, usage);
       return said === undefined
         ? undefined
         : { text: said.text, tone: said.tone, serving: said.serving };
     };
-    // Not running and on: nothing to say. Off: said, and withheld, from the start.
+    // Not running: nothing to say.
     expect(word(undefined)).toBeUndefined();
-    expect(word(undefined, off)).toEqual({
-      text: "off",
-      tone: "info",
-      serving: false,
-    });
-    // Off comes first, whatever the server says.
-    expect(word(status("Error", false, "Signed out"), off)?.text).toBe("off");
-    expect(word(status("Normal", true), off)?.text).toBe("off");
-    // Then signed out, the server's warning, working, inactive, ready.
+    // Signed out (the whole server withheld), the server's warning, working, inactive, ready.
     expect(word(status("Error", false, "You are not signed into GitHub."))).toEqual({
       text: "You are not signed into GitHub.",
       tone: "error",
@@ -582,34 +609,31 @@ describe("the pieces", () => {
       tone: "info",
       serving: undefined,
     });
-    // The tooltip: the state, the switch and its source, the usage.
+    // The tooltip: the state, then the usage.
     expect(
-      itemStatus(status("Normal"), { on: true, source: "run" }, {
+      itemStatus(status("Normal"), {
         kind: "failed",
         message: "Failed to fetch quota info",
       })?.detail,
-    ).toBe(
-      [
-        "On for this run (:Copilot enable); your settings say off",
-        "Usage: not known: Failed to fetch quota info",
-      ].join("\n"),
-    );
-    expect(itemStatus(undefined, { on: false, source: "settings" }, none)?.detail)
-      .toBe("Off (your settings: [copilot] enabled = false)");
-    // Off, what the server says is still told.
+    ).toBe("Usage: not known: Failed to fetch quota info");
     expect(
-      itemStatus(
-        status("Error", false, "You are not signed into GitHub."),
-        { on: false, source: "settings" },
-        { kind: "signedOut" },
-      )?.detail,
-    ).toBe(
-      [
-        "Its server says: You are not signed into GitHub.",
-        "Off (your settings: [copilot] enabled = false)",
-        "Usage: sign in to see it",
-      ].join("\n"),
-    );
+      itemStatus(status("Error", false, "You are not signed into GitHub."), {
+        kind: "signedOut",
+      })?.detail,
+    ).toBe(["Sign in with :Copilot signin", "Usage: sign in to see it"].join("\n"));
+  });
+
+  it("say the switch: for the current file, with where its value comes from, and everywhere", () => {
+    expect(switchText({ on: true, everywhere: true })).toBe("On everywhere");
+    expect(switchText({ on: false, everywhere: false })).toBe("Off everywhere");
+    expect(
+      switchText({
+        on: false,
+        everywhere: true,
+        language: "markdown",
+        from: "this buffer",
+      }),
+    ).toBe("Off for this markdown file (this buffer); on everywhere");
   });
 
   it("read checkQuota's answer as the server gives it, and say it", () => {
@@ -710,7 +734,7 @@ describe("the pieces", () => {
   });
 
   it("draw the page by its state, every action on a key", () => {
-    const on: Switch = { on: true, source: "settings" };
+    const on: Switch = { on: true, everywhere: true };
     const none: Usage = { kind: "none" };
     const keys = (state: Parameters<typeof regions>[0]) =>
       JSON.stringify(regions(state));
@@ -745,7 +769,12 @@ describe("the pieces", () => {
       running: true,
       status: { kind: "Normal", message: "", busy: false },
       signIn: undefined,
-      on: { on: false, source: "run" },
+      on: {
+        on: false,
+        everywhere: true,
+        language: "markdown",
+        from: "markdown, set for this run",
+      },
       usage: { kind: "known", quota },
     });
     // The switch, with its source and its key.
@@ -755,9 +784,20 @@ describe("the pieces", () => {
       items: [
         {
           kind: "text",
-          text: "Off for this run (:Copilot disable); your settings say on",
+          text: "Off for this markdown file (markdown, set for this run); on everywhere",
         },
-        { kind: "button", action: ACTION.toggle, label: "Turn on", key: "e" },
+        {
+          kind: "button",
+          action: ACTION.toggle,
+          label: "Turn off everywhere",
+          key: "e",
+        },
+        {
+          kind: "button",
+          action: ACTION.toggleLanguage,
+          label: "Turn on for markdown",
+          key: "l",
+        },
       ],
     });
     // The usage: a bar per limited kind, the unlimited one said.
