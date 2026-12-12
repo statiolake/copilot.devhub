@@ -5,9 +5,17 @@
  * documents to it, asks it for ghost text and draws it; this is what is
  * Copilot's own:
  *
- * - **Status.** The server's `didChangeStatus` becomes the language item's
- *   word (`languages.setStatus`, `status.ts`), and the page's. A part that
- *   starts after the server said it asks (`checkStatus`, `probe`).
+ * - **On and off.** Copilot is on or off, one fact: the run's value
+ *   (`:Copilot enable|disable|toggle`, kept only while it differs from the
+ *   settings') else the person's setting `enabled`. Off withholds the
+ *   server (`serving: false`): DevHub asks it for nothing.
+ * - **Status.** The server's `didChangeStatus`, the switch and the usage
+ *   become the language item's word by one rule (`itemStatus`,
+ *   `status.ts`), set again whenever any of them changes, and the page's.
+ *   A part that starts after the server said it asks (`checkStatus`,
+ *   `probe`).
+ * - **Usage.** `checkQuota`, asked when the server's status changes while
+ *   signed in, and when the person asks (`:Copilot usage`, the page).
  * - **Sign-in** (the README's "Authentication"): `signIn` answers a
  *   `userCode` and a `command`. The code is put on the clipboard and shown
  *   (the quick pick, and the page while it lasts); when the person goes
@@ -32,14 +40,18 @@ import type {
   Languages,
   Log,
 } from "@devhub/api";
+import { quotaLine, readQuota, type Usage } from "./quota.js";
 import {
+  itemStatus,
   objectOf,
   readCommand,
   readStatus,
-  serverStatus,
+  said,
   statusOfCheck,
+  switchText,
   type CopilotStatus,
   type LspCommand,
+  type Switch,
 } from "./status.js";
 import { fileUri } from "./uri.js";
 
@@ -88,6 +100,9 @@ export interface CopilotState {
   readonly running: boolean;
   readonly status: CopilotStatus | undefined;
   readonly signIn: DeviceFlow | undefined;
+  /** Whether Copilot is on, and which value says so. */
+  readonly on: Switch;
+  readonly usage: Usage;
 }
 
 function failureText(failure: unknown): string {
@@ -102,6 +117,13 @@ export class Copilot {
   #status: CopilotStatus | undefined;
   #signIn: DeviceFlow | undefined;
   #active: ActiveEditor | undefined;
+  /** The run's value of the switch; kept only while it differs from the settings'. */
+  #run: boolean | undefined;
+  #usage: Usage = { kind: "none" };
+  /** The last `checkQuota` asked: an older answer is not taken. */
+  #usageAsked = 0;
+  /** What the language item was last told, so the same word is not sent again. */
+  #published: string | undefined;
 
   constructor(deps: Deps) {
     this.#deps = deps;
@@ -131,12 +153,17 @@ export class Copilot {
         this.#focus();
       }),
       deps.onDidChangeSettings(() => {
+        // The run's value is kept only while it differs from the settings'.
+        if (this.#run === this.#setting()) this.#run = undefined;
+        this.#changed();
         if (!this.#running) return;
         languages.sendNotification(SERVER, "workspace/didChangeConfiguration", {
           settings: this.configuration(),
         });
       }),
     );
+    // Off from the start withholds the server before it starts.
+    this.#publish();
   }
 
   get state(): CopilotState {
@@ -144,7 +171,79 @@ export class Copilot {
       running: this.#running,
       status: this.#status,
       signIn: this.#signIn,
+      on: this.on,
+      usage: this.#usage,
     };
+  }
+
+  /** Whether Copilot is on: the run's value, else the person's setting. */
+  get on(): Switch {
+    return this.#run === undefined
+      ? { on: this.#setting(), source: "settings" }
+      : { on: this.#run, source: "run" };
+  }
+
+  /**
+   * Turn Copilot on or off for this run (`:Copilot enable|disable|toggle`):
+   * the run's value, dropped when it is the settings' own, so the settings
+   * are followed again. Said.
+   */
+  setOn(on: boolean): void {
+    this.#run = on === this.#setting() ? undefined : on;
+    this.#changed();
+    this.#deps.notify("info", `Copilot: ${switchText(this.on)}`);
+  }
+
+  /**
+   * Ask the server for the usage (`checkQuota`) and keep its answer, or
+   * why there is none. While it is not running or signed out there is
+   * nothing to ask. A failure is logged and kept, so it is said wherever
+   * the usage is shown.
+   */
+  async refreshUsage(): Promise<Usage> {
+    // Every call is the latest word: an answer still on its way is not taken.
+    const asked = ++this.#usageAsked;
+    if (!this.#running || this.#status?.kind === "Error") {
+      this.#setUsage(this.#running ? { kind: "signedOut" } : { kind: "none" });
+      return this.#usage;
+    }
+    this.#setUsage({ kind: "asking" });
+    let usage: Usage;
+    try {
+      const answer = await this.#deps.languages.sendRequest(
+        SERVER,
+        "checkQuota",
+        {},
+      );
+      usage = { kind: "known", quota: readQuota(answer) };
+    } catch (failure: unknown) {
+      const message = failureText(failure);
+      this.#deps.log.error(`Copilot's usage could not be had: ${message}`);
+      usage = { kind: "failed", message };
+    }
+    if (asked === this.#usageAsked) this.#setUsage(usage);
+    return usage;
+  }
+
+  /** `:Copilot usage`: asked again, and said in one line; why not, as the command's failure. */
+  async usage(): Promise<void> {
+    if (!this.#running)
+      throw new Error(
+        "Copilot's server is not running: it starts with the first file an Editor opens",
+      );
+    const usage = await this.refreshUsage();
+    switch (usage.kind) {
+      case "known":
+        this.#deps.notify("info", `Copilot: ${quotaLine(usage.quota)}`);
+        return;
+      case "signedOut":
+        throw new Error("Copilot has no usage while signed out (:Copilot signin)");
+      case "failed":
+        throw new Error(`Copilot's usage could not be had: ${usage.message}`);
+      default:
+        // Asked again meanwhile: that answer is said where usage is shown.
+        return;
+    }
   }
 
   /** Called on each change of `state`. */
@@ -166,14 +265,15 @@ export class Copilot {
     };
   }
 
-  /** `:Copilot status`: one line. */
+  /** `:Copilot status`: one line, the state and the switch. */
   describe(): string {
+    const switched = switchText(this.on);
     if (!this.#running)
-      return "Copilot: its server starts with the first file an Editor opens";
+      return `Copilot: its server starts with the first file an Editor opens. ${switched}`;
     const status = this.#status;
-    if (status === undefined) return "Copilot: running, no status yet";
-    const text = status.message.trim() === "" ? status.kind : status.message;
-    return `Copilot: ${text}${status.busy ? " (working)" : ""}`;
+    if (status === undefined) return `Copilot: running, no status yet. ${switched}`;
+    const state = said(status).replace(/\.$/u, "");
+    return `Copilot: ${state}${status.busy ? " (working)" : ""}. ${switched}`;
   }
 
   /**
@@ -313,11 +413,36 @@ export class Copilot {
 
   #take(status: CopilotStatus): void {
     const first = !this.#running;
+    const before = this.#status;
     this.#running = true;
     this.#status = status;
-    this.#deps.languages.setStatus(SERVER, serverStatus(status));
     if (first) this.#focus();
     this.#changed();
+    // The usage is the account's: asked again when the server's word
+    // changes (a sign-in, a sign-out, a warning), not at each `busy`.
+    if (before?.kind !== status.kind || before.message !== status.message)
+      void this.refreshUsage();
+  }
+
+  /** The person's setting `enabled`. */
+  #setting(): boolean {
+    return this.#deps.setting<boolean>("enabled");
+  }
+
+  #setUsage(usage: Usage): void {
+    this.#usage = usage;
+    this.#changed();
+  }
+
+  /** The language item's word, by the one rule, when it is not what it was. */
+  #publish(): void {
+    const word = itemStatus(this.#status, this.on, this.#usage);
+    const json = JSON.stringify(word ?? null);
+    if (json === this.#published) return;
+    // Nothing said yet, and nothing to say: DevHub's default stands.
+    if (this.#published === undefined && word === undefined) return;
+    this.#published = json;
+    this.#deps.languages.setStatus(SERVER, word);
   }
 
   /** The current file to the server, once it runs. */
@@ -355,7 +480,9 @@ export class Copilot {
     this.#changed();
   }
 
+  /** Any fact changed: the language item and the pages follow. */
   #changed(): void {
+    this.#publish();
     for (const fn of this.#listeners) fn();
   }
 }

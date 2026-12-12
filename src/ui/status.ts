@@ -1,17 +1,22 @@
 /**
- * What Copilot's language server says of itself, read and told to DevHub.
+ * What Copilot's language server says of itself, read, and the one rule
+ * that turns it, with the person's switch and the usage, into DevHub's
+ * language item.
  *
  * - **`didChangeStatus`** (the README's "Status Notification"): `kind`
- *   (`Normal`, `Error`, `Warning`, `Inactive`), `message`, `busy` and an
- *   optional `command`. Anything else is refused, said in the part's log
- *   by its caller, never guessed at.
- * - **The language item** (`languages.setStatus`): `Normal` says nothing
- *   (the item shows `copilot` alone); `Error` ("When not authorized and
- *   authenticated") is the message in the error tone and withholds the
- *   server, so DevHub does not ask for ghost text that can only fail;
- *   `Warning` and `Inactive` are the message in their tone, still serving.
+ *   (`Normal`, `Error`, `Warning`, `Inactive`), `message`, `busy` (a
+ *   completion is in flight) and an optional `command`. Anything else is
+ *   refused, said in the part's log by its caller, never guessed at.
+ * - **The language item** (`languages.setStatus`, `itemStatus`): exactly
+ *   one of, in this order, off (the person's switch; the server withheld),
+ *   signed out (`Error`, "When not authorized and authenticated"; withheld,
+ *   so DevHub does not ask for ghost text that can only fail), the
+ *   server's warning, working (`busy`), the server's `Inactive` word, or
+ *   ready. Its tooltip says the state, the switch and its source, and the
+ *   usage.
  */
 import type { Json, ServerStatus } from "@devhub/api";
+import { quotaLines, type Usage } from "./quota.js";
 
 export type StatusKind = "Normal" | "Error" | "Warning" | "Inactive";
 
@@ -89,19 +94,85 @@ export function readStatus(params: Json): CopilotStatus {
   };
 }
 
-/** The language item's word for a status (`undefined`: nothing to say). */
-export function serverStatus(status: CopilotStatus): ServerStatus | undefined {
-  const text = status.message.trim() === "" ? status.kind : status.message;
-  switch (status.kind) {
-    case "Normal":
-      return undefined;
-    case "Error":
-      return { text, tone: "error", serving: false };
-    case "Warning":
-      return { text, tone: "warning" };
-    case "Inactive":
-      return { text, tone: "info" };
+/** Whether Copilot is on, and which value says so. */
+export interface Switch {
+  readonly on: boolean;
+  /** `run`: `:Copilot enable|disable|toggle`, for this run; `settings`: `[copilot] enabled` (or its default). */
+  readonly source: "run" | "settings";
+}
+
+/** The switch in words: `Off for this run (:Copilot disable); your settings say on`. */
+export function switchText(one: Switch): string {
+  if (one.source === "settings")
+    return one.on
+      ? "On (your settings: [copilot] enabled)"
+      : "Off (your settings: [copilot] enabled = false)";
+  return one.on
+    ? "On for this run (:Copilot enable); your settings say off"
+    : "Off for this run (:Copilot disable); your settings say on";
+}
+
+/** The usage in lines (none while there is nothing to say). */
+export function usageLines(usage: Usage): string[] {
+  switch (usage.kind) {
+    case "none":
+      return [];
+    case "signedOut":
+      return ["Usage: sign in to see it"];
+    case "asking":
+      return ["Usage: asking Copilot's server"];
+    case "failed":
+      return [`Usage: not known: ${usage.message}`];
+    case "known":
+      return quotaLines(usage.quota);
   }
+}
+
+/**
+ * The language item's word: the one rule. `status` is the server's last
+ * (`undefined` while it has said nothing: not running). DevHub is asked to
+ * serve Copilot only while it is on and signed in.
+ */
+export function itemStatus(
+  status: CopilotStatus | undefined,
+  on: Switch,
+  usage: Usage,
+): ServerStatus | undefined {
+  // The tooltip, after the text DevHub draws it beside: what the text
+  // does not say, then the switch and its source, then the usage.
+  const detail = (...first: string[]): string =>
+    [...first, switchText(on), ...usageLines(usage)].join("\n");
+  if (!on.on)
+    return {
+      text: "off",
+      tone: "info",
+      detail: detail(
+        ...(status === undefined ? [] : [`Its server says: ${said(status)}`]),
+      ),
+      serving: false,
+    };
+  if (status === undefined) return undefined;
+  const text = said(status);
+  switch (status.kind) {
+    case "Error":
+      return {
+        text,
+        tone: "error",
+        detail: detail("Sign in with :Copilot signin"),
+        serving: false,
+      };
+    case "Warning":
+      return { text, tone: "warning", detail: detail() };
+    case "Inactive":
+    case "Normal":
+      if (status.busy) return { text: "working", tone: "info", detail: detail() };
+      return { text: status.kind === "Inactive" ? text : "ready", tone: "info", detail: detail() };
+  }
+}
+
+/** The server's word for its status: its message, else its kind. */
+export function said(status: CopilotStatus): string {
+  return status.message.trim() === "" ? status.kind : status.message;
 }
 
 /**

@@ -8,9 +8,15 @@
  *   sign-in page (the server's command), `c` forgets it.
  * - **Otherwise**: the status in its tone; `s` signs in, `S` signs out,
  *   and the status's own command (the server's title) on `r`.
+ *
+ * And always: whether Copilot is on and which value says so (`e` turns it
+ * on or off for this run), and, once the server runs, its usage: the
+ * plan, each kind's share used as a bar, the reset date (`u` asks again).
  */
 import type { Disposable, Page, PageNode, Role } from "@devhub/api";
 import type { Copilot, CopilotState } from "./copilot.js";
+import { KINDS, usageText, usedShare, type Usage } from "./quota.js";
+import { switchText } from "./status.js";
 
 export const ACTION = {
   signIn: "signIn",
@@ -19,6 +25,8 @@ export const ACTION = {
   continueSignIn: "continueSignIn",
   cancelSignIn: "cancelSignIn",
   statusCommand: "statusCommand",
+  toggle: "toggle",
+  refreshUsage: "refreshUsage",
 } as const;
 
 const TONE: Readonly<Record<string, Role | undefined>> = {
@@ -28,8 +36,94 @@ const TONE: Readonly<Record<string, Role | undefined>> = {
   Inactive: "info",
 };
 
+/** Whether Copilot is on, with its key. */
+function switchRegions(state: CopilotState): PageNode[] {
+  return [
+    {
+      type: "toolbar",
+      id: "switch",
+      items: [
+        { kind: "text", text: switchText(state.on) },
+        {
+          kind: "button",
+          action: ACTION.toggle,
+          label: state.on.on ? "Turn off" : "Turn on",
+          key: "e",
+        },
+      ],
+    },
+  ];
+}
+
+/** The usage, once the server runs: a bar per limited kind. */
+function usageRegions(usage: Usage): PageNode[] {
+  const refresh: PageNode = {
+    type: "toolbar",
+    id: "usage-actions",
+    items: [
+      {
+        kind: "button",
+        action: ACTION.refreshUsage,
+        label: "Ask again",
+        key: "u",
+      },
+    ],
+  };
+  switch (usage.kind) {
+    case "none":
+      return [];
+    case "signedOut":
+      return [{ type: "text", id: "usage", text: "Usage: sign in to see it." }];
+    case "asking":
+      return [
+        { type: "progress", id: "usage", label: "Asking Copilot for the usage" },
+      ];
+    case "failed":
+      return [
+        {
+          type: "text",
+          id: "usage",
+          text: `Usage not known: ${usage.message}`,
+          tone: "error",
+        },
+        refresh,
+      ];
+    case "known": {
+      const { quota } = usage;
+      const out: PageNode[] = [
+        {
+          type: "text",
+          id: "usage",
+          text: `Usage: plan ${quota.plan ?? "not given by the server"}; resets ${quota.resetDate ?? "(not given by the server)"}`,
+        },
+      ];
+      for (const [key, name] of KINDS) {
+        const one = quota[key];
+        const used = usedShare(one);
+        out.push(
+          used === undefined
+            ? { type: "text", id: `usage-${key}`, text: `${name}: unlimited` }
+            : {
+                type: "progress",
+                id: `usage-${key}`,
+                value: used,
+                label: `${name}: ${usageText(one)}`,
+              },
+        );
+      }
+      out.push(refresh);
+      return out;
+    }
+  }
+}
+
 /** The page's regions for a state. */
 export function regions(state: CopilotState): PageNode[] {
+  return [...stateRegions(state), ...switchRegions(state), ...usageRegions(state.usage)];
+}
+
+/** The server's state and the sign-in. */
+function stateRegions(state: CopilotState): PageNode[] {
   const flow = state.signIn;
   if (flow !== undefined) {
     return [
@@ -137,6 +231,8 @@ export class CopilotPage {
       }),
     );
     this.draw();
+    // Opening the page asks for the usage again.
+    void copilot.refreshUsage();
   }
 
   draw(): void {
@@ -162,6 +258,12 @@ export class CopilotPage {
         return;
       case ACTION.statusCommand:
         return this.#copilot.runStatusCommand();
+      case ACTION.toggle:
+        this.#copilot.setOn(!this.#copilot.on.on);
+        return;
+      case ACTION.refreshUsage:
+        await this.#copilot.refreshUsage();
+        return;
       default:
         throw new Error(`the page has no action ${name}`);
     }

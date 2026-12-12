@@ -166,6 +166,21 @@ export class DevHubStandIn {
     for (const fn of this.#listeners.get(method) ?? []) fn(params);
   }
 
+  /**
+   * The page asking for ghost text at a key, as DevHub's does: only while
+   * the part has not withheld the server (`serving: false`), as
+   * `lsp/provides` then names no feature. `undefined`: nothing was asked.
+   */
+  async typed(uri: string): Promise<Json | undefined> {
+    if (this.statuses.at(-1)?.serving === false) return undefined;
+    return this.request("textDocument/inlineCompletion", {
+      textDocument: { uri, version: 1 },
+      position: { line: 0, character: 0 },
+      context: { triggerKind: 2 },
+      formattingOptions: { tabSize: 4, insertSpaces: true },
+    });
+  }
+
   /** What the server has received, in order. */
   async received(): Promise<{ method: string; params: Json }[]> {
     return (await this.request("fake/received", null)) as never;

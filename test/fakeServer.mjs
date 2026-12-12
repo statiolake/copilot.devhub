@@ -9,7 +9,13 @@
 //   into GitHub.", as the real one does unprompted.
 // - `textDocument/inlineCompletion` fails with code 1000 "Not
 //   authenticated: NotSignedIn" until signed in (the real server's error),
-//   then answers one item whose `command` is `didAcceptCompletionItem`.
+//   then answers one item whose `command` is `didAcceptCompletionItem`,
+//   saying `didChangeStatus` with `busy` true while it works and false
+//   once done (the real server's `trackCompletionJob`).
+// - `checkQuota` answers the real server's shape (1.576.0's
+//   `handleCheckQuotaChecked`, a Copilot Free account) while signed in, and
+//   fails "Not signed in" (InternalError) while signed out; `fake/quota`
+//   sets the answer it gives next (a malformed one, for the tests).
 // - `signIn` answers `{ userCode, command: finishDeviceFlow }`;
 //   `workspace/executeCommand` of it asks the client `window/showDocument`
 //   of GitHub's device page, then is signed in: `didChangeStatus` `Normal`.
@@ -21,6 +27,17 @@ import process from "node:process";
 
 const received = [];
 let signedIn = false;
+let busy = false;
+const FREE_QUOTA = {
+  chat: { percentRemaining: 90, unlimited: false, overagePermitted: false },
+  completions: { percentRemaining: 75, unlimited: false, overagePermitted: false },
+  premiumInteractions: { percentRemaining: 0, unlimited: false, overagePermitted: false },
+  resetDate: "2027-01-01",
+  copilotPlan: "free",
+  tokenBasedBillingEnabled: false,
+  canUpgradePlan: true,
+};
+let quota = FREE_QUOTA;
 let nextId = 1;
 const waiting = new Map();
 let buffer = Buffer.alloc(0);
@@ -40,8 +57,8 @@ const request = (method, params) =>
   });
 const status = () =>
   signedIn
-    ? { busy: false, kind: "Normal", message: "" }
-    : { busy: false, kind: "Error", message: "You are not signed into GitHub." };
+    ? { busy, kind: "Normal", message: "" }
+    : { busy, kind: "Error", message: "You are not signed into GitHub." };
 
 const DEVICE_FLOW = {
   title: "Sign in",
@@ -72,6 +89,12 @@ async function answer(method, params) {
       return null;
     case "fake/received":
       return received;
+    case "fake/quota":
+      quota = params ?? FREE_QUOTA;
+      return null;
+    case "checkQuota":
+      if (!signedIn) throw { code: -32603, message: "Not signed in" };
+      return quota;
     case "checkStatus":
       return signedIn ? { status: "OK", user: "octocat" } : { status: "NotSignedIn" };
     case "signIn":
@@ -101,6 +124,11 @@ async function answer(method, params) {
     case "textDocument/inlineCompletion": {
       if (!signedIn)
         throw { code: 1000, message: "Not authenticated: NotSignedIn" };
+      busy = true;
+      notify("didChangeStatus", status());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      busy = false;
+      notify("didChangeStatus", status());
       const { line, character } = params.position;
       return {
         items: [

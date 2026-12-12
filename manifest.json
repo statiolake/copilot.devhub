@@ -10,6 +10,10 @@
     "part": "ui",
     "palette": [
       { "id": "status", "title": "Copilot: Status" },
+      { "id": "enable", "title": "Copilot: Turn On" },
+      { "id": "disable", "title": "Copilot: Turn Off" },
+      { "id": "toggle", "title": "Copilot: Turn On or Off" },
+      { "id": "usage", "title": "Copilot: Usage" },
       { "id": "signin", "title": "Copilot: Sign In" },
       { "id": "signout", "title": "Copilot: Sign Out" }
     ]
@@ -52,6 +56,12 @@
     }
   },
   "settings": {
+    "enabled": {
+      "type": "boolean",
+      "scope": "person",
+      "default": true,
+      "description": "Whether Copilot is on; off, DevHub asks its server for nothing (:Copilot enable, disable and toggle change it for this run)"
+    },
     "proxy": {
       "type": "string",
       "scope": "person",

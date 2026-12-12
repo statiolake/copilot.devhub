@@ -1,7 +1,8 @@
 # copilot.devhub
 
 GitHub Copilot for DevHub's Editor: inline suggestions (ghost text) while
-you type in insert mode, and the sign-in, from GitHub's own
+you type in insert mode, turning it on and off, its usage, and the
+sign-in, from GitHub's own
 [Copilot language server](https://www.npmjs.com/package/@github/copilot-language-server).
 The design is [`docs/design.md`](docs/design.md).
 
@@ -31,12 +32,49 @@ takes no `page` choice in `settings.toml`: DevHub refuses `page` for it.
 | `<D-Right>` | accept its next word |
 | `<M-]>` `<D-]>` / `<M-[>` `<D-[>` | the next / previous suggestion (asks for one when none is shown) |
 | `<C-]>` | dismiss it (leaving insert mode or moving does too) |
-| `:Copilot` | Copilot's page: its state, sign in (`s`), sign out (`S`) |
+| `:Copilot` | Copilot's page: its state, on or off (`e`), its usage (`u` asks again), sign in (`s`), sign out (`S`) |
+| `:Copilot enable`, `:Copilot disable`, `:Copilot toggle` | turn Copilot on or off, for this run of DevHub |
+| `:Copilot usage` | ask for the usage again and say it in one line |
 | `:Copilot signin` | sign in: the code is put on the clipboard; GitHub's page opens in DevHub's browser |
 | `:Copilot signout`, `:Copilot status` | what they say |
 
-The Editor's language item says Copilot's state (`copilot: You are not
-signed into GitHub.`). While signed out, no suggestion is asked for.
+Each is also a palette entry, and a command a key can be bound to,
+`ext:statiolake/copilot.devhub:<id>`:
+
+```toml
+# settings.toml
+[[keybindings]]
+keys = "<D-q>C"
+in = ["global"]
+command = "ext:statiolake/copilot.devhub:toggle"
+```
+
+**On and off.** Copilot is on or off, one fact for all of DevHub: the
+value `:Copilot enable`, `disable` or `toggle` set for this run, else your
+setting `enabled` (below; on by default). A command's value is kept only
+while it differs from your setting, so turning Copilot back to what your
+setting says follows the setting again; it is gone when DevHub quits, as
+`:setglobal`'s is. Off, DevHub asks Copilot's server for nothing (DevHub
+withholds the server), from DevHub's start when the setting says off.
+
+**The language item** in the Editor's status bar says exactly one of, in
+this order: `off`; signed out (`You are not signed into GitHub.`, in the
+error colour: no suggestion is asked for); the server's warning; `working`
+(a suggestion is being made); the server's word for a file it ignores;
+`ready`. Its tooltip says how it is switched and why, and the usage.
+
+**The usage** is what Copilot's server answers for your account: the plan,
+for code completions, chat messages and premium requests the share used
+(or unlimited; on a plan billed by tokens, also how many are left), and
+the reset date; what the server does not give is said as not given. It is
+asked when Copilot's state changes while signed in (a sign-in, a warning),
+when the page opens, and on `:Copilot usage` or `u`; signed out there is
+none. It is shown in the language item's tooltip and on the page.
+
+Not here: turning Copilot off for one buffer or one language. DevHub can
+withhold a part's server only as a whole, and a part cannot tell in which
+Workspace's Editor the person is typing, so it cannot be done soundly
+here (`docs/design.md`).
 
 The keys are DevHub's (its Editor draws the ghost text for any language
 server that offers it).
@@ -51,12 +89,13 @@ version = "v0.2.0"   # a release tag; required
 
 Its own settings are DevHub's settings tree's, under `[copilot]` in your
 `editor-settings.toml` (beside `settings.toml`), not in the table above
-(DevHub refuses a `settings` key there). All three are yours alone: a
+(DevHub refuses a `settings` key there). All four are yours alone: a
 Workspace's own files do not set them.
 
 ```toml
 # editor-settings.toml
 [copilot]
+enabled = true            # false: off from DevHub's start (:Copilot enable turns it on for the run)
 proxy = ""                # "http://proxy.example:8080", empty for none
 proxy_strict_ssl = true
 enterprise_uri = ""       # "https://example.ghe.com", empty for github.com

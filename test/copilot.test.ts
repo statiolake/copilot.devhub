@@ -4,11 +4,24 @@
  * pieces alone.
  */
 import { pathToFileURL } from "node:url";
-import type { ActiveEditor, Disposable, Json } from "@devhub/api";
+import type {
+  ActiveEditor,
+  Disposable,
+  Json,
+  ServerStatus,
+} from "@devhub/api";
 import { afterEach, describe, expect, it } from "vitest";
 import { Copilot, readSignIn, type Deps } from "../src/ui/copilot.js";
-import { regions } from "../src/ui/page.js";
-import { readStatus, serverStatus, statusOfCheck } from "../src/ui/status.js";
+import { activate } from "../src/ui/index.js";
+import { ACTION, regions } from "../src/ui/page.js";
+import { quotaLine, quotaLines, readQuota, type Usage } from "../src/ui/quota.js";
+import {
+  itemStatus,
+  readStatus,
+  statusOfCheck,
+  type CopilotStatus,
+  type Switch,
+} from "../src/ui/status.js";
 import { fileUri } from "../src/ui/uri.js";
 import { DevHubStandIn, MANIFEST } from "./devhub.js";
 
@@ -33,7 +46,12 @@ function deps(
     asked: [],
     copied: [],
     logged: [],
-    settings: { proxy: "", proxy_strict_ssl: true, enterprise_uri: "" },
+    settings: {
+      enabled: true,
+      proxy: "",
+      proxy_strict_ssl: true,
+      enterprise_uri: "",
+    },
   };
   const none: Disposable = { dispose: () => undefined };
   return {
@@ -116,6 +134,11 @@ describe("Copilot against a fake of its server", () => {
     await expect.poll(() => devhub!.statuses.at(-1)).toEqual({
       text: "You are not signed into GitHub.",
       tone: "error",
+      detail: [
+        "Sign in with :Copilot signin",
+        "On (your settings: [copilot] enabled)",
+        "Usage: sign in to see it",
+      ].join("\n"),
       serving: false,
     });
     expect(copilot.state.running).toBe(true);
@@ -143,9 +166,21 @@ describe("Copilot against a fake of its server", () => {
           takeFocus: true,
         },
       ]);
-    await expect.poll(() => devhub!.statuses.at(-1), { timeout: 5000 }).toBe(
-      undefined,
-    );
+    // Signed in: ready, and the usage asked for and in the tooltip.
+    await expect
+      .poll(() => devhub!.statuses.at(-1), { timeout: 5000 })
+      .toEqual({
+        text: "ready",
+        tone: "info",
+        detail: [
+          "On (your settings: [copilot] enabled)",
+          "Plan: free",
+          "Code completions: 25% used",
+          "Chat messages: 10% used",
+          "Premium requests: 100% used",
+          "Resets: 2027-01-01",
+        ].join("\n"),
+      });
     await expect.poll(() => copilot.state.signIn).toBeUndefined();
     expect(copilot.state.status?.kind).toBe("Normal");
     received = await devhub.received();
@@ -235,6 +270,190 @@ describe("Copilot against a fake of its server", () => {
     copilot.dispose();
   });
 
+  it("off withholds the server from the start, so nothing is asked; on again, it is, and it says it works", async () => {
+    devhub = new DevHubStandIn(FAKE);
+    const { deps: d, seen } = deps(devhub.languages);
+    seen.settings["enabled"] = false;
+    const copilot = new Copilot(d);
+    // Said, and withheld, before the server has started.
+    expect(devhub.statuses).toEqual([
+      expect.objectContaining({ text: "off", serving: false }),
+    ]);
+    await devhub.start("9.9.9");
+    await copilot.signIn();
+    await expect.poll(() => copilot.state.status?.kind).toBe("Normal");
+    expect(devhub.statuses.at(-1)).toEqual(
+      expect.objectContaining({ text: "off", serving: false }),
+    );
+    const asked = async () =>
+      (await devhub!.received()).filter(
+        (one) => one.method === "textDocument/inlineCompletion",
+      ).length;
+    expect(await devhub.typed("file:///w/a.py")).toBeUndefined();
+    expect(await asked()).toBe(0);
+
+    // On for this run: served, and busy while a suggestion is made.
+    copilot.setOn(true);
+    expect(seen.notified.at(-1)).toEqual([
+      "info",
+      "Copilot: On for this run (:Copilot enable); your settings say off",
+    ]);
+    expect(devhub.statuses.at(-1)).toEqual(
+      expect.objectContaining({ text: "ready" }),
+    );
+    expect(await devhub.typed("file:///w/a.py")).toEqual({
+      items: [expect.objectContaining({ insertText: "return a + b" })],
+    });
+    expect(await asked()).toBe(1);
+    await expect
+      .poll(() => devhub!.statuses.map((one) => one?.text))
+      .toEqual(expect.arrayContaining(["working"]));
+    await expect.poll(() => devhub!.statuses.at(-1)?.text).toBe("ready");
+    expect(copilot.describe()).toBe(
+      "Copilot: Normal. On for this run (:Copilot enable); your settings say off",
+    );
+
+    // Off again is the settings' own value: they are followed again.
+    copilot.setOn(false);
+    expect(copilot.on).toEqual({ on: false, source: "settings" });
+    expect(await devhub.typed("file:///w/a.py")).toBeUndefined();
+    seen.settings["enabled"] = true;
+    seen.settingsChanged?.();
+    expect(copilot.on).toEqual({ on: true, source: "settings" });
+    expect(devhub.statuses.at(-1)?.serving).toBeUndefined();
+
+    // A run's value the settings come to say is theirs again.
+    copilot.setOn(false);
+    expect(copilot.on).toEqual({ on: false, source: "run" });
+    seen.settings["enabled"] = false;
+    seen.settingsChanged?.();
+    expect(copilot.on).toEqual({ on: false, source: "settings" });
+    expect(await asked()).toBe(1);
+    expect(seen.logged).toEqual([]);
+    copilot.dispose();
+  });
+
+  it("asks for the usage when signed in and when asked, and says why there is none", async () => {
+    devhub = new DevHubStandIn(FAKE);
+    const { deps: d, seen } = deps(devhub.languages);
+    const copilot = new Copilot(d);
+    await expect(copilot.usage()).rejects.toThrow(
+      "Copilot's server is not running",
+    );
+    await devhub.start("9.9.9");
+    await expect.poll(() => copilot.state.usage).toEqual({ kind: "signedOut" });
+    await expect(copilot.usage()).rejects.toThrow(
+      "Copilot has no usage while signed out (:Copilot signin)",
+    );
+    expect(
+      (await devhub.received()).some((one) => one.method === "checkQuota"),
+    ).toBe(false);
+
+    await copilot.signIn();
+    await expect.poll(() => copilot.state.usage.kind).toBe("known");
+    await copilot.usage();
+    expect(seen.notified.at(-1)).toEqual([
+      "info",
+      "Copilot: free; code completions 25% used; chat messages 10% used; premium requests 100% used; resets 2027-01-01",
+    ]);
+
+    // An answer that cannot be read is said, logged, and shown, never guessed at.
+    await devhub.request("fake/quota", { copilotPlan: "free" });
+    await expect(copilot.usage()).rejects.toThrow(
+      "Copilot's usage could not be had: checkQuota gave no completions",
+    );
+    expect(seen.logged).toEqual([
+      "error: Copilot's usage could not be had: checkQuota gave no completions",
+    ]);
+    expect(devhub.statuses.at(-1)?.detail).toContain(
+      "Usage: not known: checkQuota gave no completions",
+    );
+    expect(JSON.stringify(regions(copilot.state))).toContain(
+      "Usage not known: checkQuota gave no completions",
+    );
+
+    // Signed out while an answer is on its way: the late answer is not taken.
+    await devhub.request("fake/quota", null);
+    const late = copilot.refreshUsage();
+    await copilot.signOut();
+    await expect.poll(() => copilot.state.usage).toEqual({ kind: "signedOut" });
+    await late;
+    expect(copilot.state.usage).toEqual({ kind: "signedOut" });
+    copilot.dispose();
+  });
+
+  it("has :Copilot enable, disable, toggle and usage as commands, which take no words", async () => {
+    // A server not running yet (DevHub refuses requests): only the switch speaks.
+    const statuses: (ServerStatus | undefined)[] = [];
+    const languages = {
+      sendRequest: () =>
+        Promise.reject(new Error("copilot is not running: it starts with a document of its languages")),
+      sendNotification: () => undefined,
+      onNotification: () => ({ dispose: () => undefined }),
+      middleware: () => ({ dispose: () => undefined }),
+      setStatus: (_server: string, status: ServerStatus | undefined) =>
+        statuses.push(status),
+    };
+    const commands = new Map<string, (args: readonly string[]) => unknown>();
+    const notified: string[] = [];
+    const none: Disposable = { dispose: () => undefined };
+    const settings: Record<string, Json> = {
+      enabled: true,
+      proxy: "",
+      proxy_strict_ssl: true,
+      enterprise_uri: "",
+    };
+    await activate({
+      languages,
+      ui: {
+        notify: (_kind: string, text: string) => notified.push(text),
+        ask: () => Promise.resolve(undefined),
+        onDidChangeActive: () => none,
+      },
+      clipboard: { write: () => Promise.resolve() },
+      settings: { get: (name: string) => settings[name], onDidChange: () => none },
+      commands: {
+        register: (id: string, run: (args: readonly string[]) => unknown) => {
+          commands.set(id, run);
+          return none;
+        },
+      },
+      pages: { onOpen: () => none },
+      log: { info: () => undefined, error: () => undefined },
+    } as never);
+    expect([...commands.keys()].sort()).toEqual(
+      ["disable", "enable", "signin", "signout", "status", "toggle", "usage"],
+    );
+    const manifest = MANIFEST as unknown as {
+      command: { palette: { id: string }[] };
+    };
+    expect(manifest.command.palette.map((one) => one.id).sort()).toEqual(
+      [...commands.keys()].sort(),
+    );
+    expect(statuses).toEqual([]);
+    await commands.get("toggle")!([]);
+    expect(statuses.at(-1)).toEqual(
+      expect.objectContaining({ text: "off", serving: false }),
+    );
+    await commands.get("toggle")!([]);
+    await commands.get("disable")!([]);
+    await commands.get("enable")!([]);
+    expect(notified).toEqual([
+      "Copilot: Off for this run (:Copilot disable); your settings say on",
+      "Copilot: On (your settings: [copilot] enabled)",
+      "Copilot: Off for this run (:Copilot disable); your settings say on",
+      "Copilot: On (your settings: [copilot] enabled)",
+    ]);
+    expect(() => commands.get("disable")!(["buffer"])).toThrow(
+      ":Copilot disable takes no words, not buffer",
+    );
+    // On, and not running: nothing to say, DevHub's default.
+    expect(statuses.at(-1)).toBeUndefined();
+    await expect(commands.get("usage")!([])).rejects.toThrow(
+      "Copilot's server is not running",
+    );
+  });
+
   it("forgets a sign-in the person does not go on with", async () => {
     devhub = new DevHubStandIn(FAKE);
     const { deps: d } = deps(devhub.languages, "cancel");
@@ -258,12 +477,16 @@ describe("Copilot against a fake of its server", () => {
     expect(copilot.state.running).toBe(false);
     await copilot.probe();
     expect(copilot.state.running).toBe(true);
-    expect(copilot.describe()).toBe("Copilot: You are not signed into GitHub.");
-    expect(devhub.statuses.at(-1)).toEqual({
-      text: "You are not signed into GitHub.",
-      tone: "error",
-      serving: false,
-    });
+    expect(copilot.describe()).toBe(
+      "Copilot: You are not signed into GitHub. On (your settings: [copilot] enabled)",
+    );
+    expect(devhub.statuses.at(-1)).toEqual(
+      expect.objectContaining({
+        text: "You are not signed into GitHub.",
+        tone: "error",
+        serving: false,
+      }),
+    );
     expect(seen.logged).toEqual([]);
     copilot.dispose();
   });
@@ -288,19 +511,10 @@ describe("Copilot against a fake of its server", () => {
 });
 
 describe("the pieces", () => {
-  it("read a status and say it in the language item", () => {
-    expect(
-      serverStatus(
-        readStatus({ kind: "Warning", message: "Rate limited", busy: false }),
-      ),
-    ).toEqual({ text: "Rate limited", tone: "warning" });
-    expect(serverStatus(readStatus({ kind: "Normal", busy: true }))).toBe(
-      undefined,
-    );
-    expect(serverStatus(readStatus({ kind: "Inactive" }))).toEqual({
-      text: "Inactive",
-      tone: "info",
-    });
+  it("read a status", () => {
+    expect(readStatus({ kind: "Warning", message: "Rate limited", busy: false }))
+      .toEqual({ kind: "Warning", message: "Rate limited", busy: false });
+    expect(readStatus({ kind: "Normal", busy: true }).busy).toBe(true);
     expect(
       readStatus({
         kind: "Error",
@@ -311,6 +525,151 @@ describe("the pieces", () => {
     expect(() => readStatus({ kind: "Odd" })).toThrow(
       'didChangeStatus has the kind "Odd"',
     );
+  });
+
+  it("say exactly one state in the language item, by one rule", () => {
+    const on: Switch = { on: true, source: "settings" };
+    const off: Switch = { on: false, source: "run" };
+    const none: Usage = { kind: "none" };
+    const status = (
+      kind: CopilotStatus["kind"],
+      busy = false,
+      message = "",
+    ): CopilotStatus => ({ kind, busy, message });
+    const word = (
+      one: CopilotStatus | undefined,
+      sw: Switch = on,
+      usage: Usage = none,
+    ) => {
+      const said = itemStatus(one, sw, usage);
+      return said === undefined
+        ? undefined
+        : { text: said.text, tone: said.tone, serving: said.serving };
+    };
+    // Not running and on: nothing to say. Off: said, and withheld, from the start.
+    expect(word(undefined)).toBeUndefined();
+    expect(word(undefined, off)).toEqual({
+      text: "off",
+      tone: "info",
+      serving: false,
+    });
+    // Off comes first, whatever the server says.
+    expect(word(status("Error", false, "Signed out"), off)?.text).toBe("off");
+    expect(word(status("Normal", true), off)?.text).toBe("off");
+    // Then signed out, the server's warning, working, inactive, ready.
+    expect(word(status("Error", false, "You are not signed into GitHub."))).toEqual({
+      text: "You are not signed into GitHub.",
+      tone: "error",
+      serving: false,
+    });
+    expect(word(status("Warning", true, "Rate limited"))).toEqual({
+      text: "Rate limited",
+      tone: "warning",
+      serving: undefined,
+    });
+    expect(word(status("Normal", true))).toEqual({
+      text: "working",
+      tone: "info",
+      serving: undefined,
+    });
+    expect(word(status("Inactive", false, "Excluded"))).toEqual({
+      text: "Excluded",
+      tone: "info",
+      serving: undefined,
+    });
+    expect(word(status("Normal"))).toEqual({
+      text: "ready",
+      tone: "info",
+      serving: undefined,
+    });
+    // The tooltip: the state, the switch and its source, the usage.
+    expect(
+      itemStatus(status("Normal"), { on: true, source: "run" }, {
+        kind: "failed",
+        message: "Failed to fetch quota info",
+      })?.detail,
+    ).toBe(
+      [
+        "On for this run (:Copilot enable); your settings say off",
+        "Usage: not known: Failed to fetch quota info",
+      ].join("\n"),
+    );
+    expect(itemStatus(undefined, { on: false, source: "settings" }, none)?.detail)
+      .toBe("Off (your settings: [copilot] enabled = false)");
+    // Off, what the server says is still told.
+    expect(
+      itemStatus(
+        status("Error", false, "You are not signed into GitHub."),
+        { on: false, source: "settings" },
+        { kind: "signedOut" },
+      )?.detail,
+    ).toBe(
+      [
+        "Its server says: You are not signed into GitHub.",
+        "Off (your settings: [copilot] enabled = false)",
+        "Usage: sign in to see it",
+      ].join("\n"),
+    );
+  });
+
+  it("read checkQuota's answer as the server gives it, and say it", () => {
+    const quota = readQuota({
+      chat: { percentRemaining: 100, unlimited: true, overagePermitted: false },
+      completions: { percentRemaining: 100, unlimited: true, overagePermitted: false },
+      premiumInteractions: {
+        percentRemaining: 12.5,
+        unlimited: false,
+        overagePermitted: true,
+        entitlement: 300,
+        quotaRemaining: 37.5,
+      },
+      resetDate: "2027-01-01",
+      copilotPlan: "individual",
+      tokenBasedBillingEnabled: false,
+      canUpgradePlan: false,
+    });
+    expect(quotaLines(quota)).toEqual([
+      "Plan: individual",
+      "Code completions: unlimited",
+      "Chat messages: unlimited",
+      "Premium requests: 88% used (37.5 of 300 left), overage permitted",
+      "Resets: 2027-01-01",
+    ]);
+    expect(quotaLine(quota)).toBe(
+      "individual; code completions unlimited; chat messages unlimited; premium requests 88% used (37.5 of 300 left), overage permitted; resets 2027-01-01",
+    );
+    // What the server leaves out is said as not given.
+    const bare = readQuota({
+      chat: { percentRemaining: 50, unlimited: false, overagePermitted: false },
+      completions: { percentRemaining: 50, unlimited: false, overagePermitted: false },
+      premiumInteractions: { percentRemaining: 0, unlimited: false, overagePermitted: false },
+      resetDate: "",
+    });
+    expect(quotaLines(bare)).toEqual([
+      "Plan: not given by the server",
+      "Code completions: 50% used",
+      "Chat messages: 50% used",
+      "Premium requests: 100% used",
+      "Resets: not given by the server",
+    ]);
+    // Anything else is refused, never guessed at.
+    expect(() => readQuota(null)).toThrow("checkQuota answered no object");
+    expect(() => readQuota({ chat: {} })).toThrow(
+      "checkQuota gave no completions",
+    );
+    expect(() =>
+      readQuota({
+        completions: { percentRemaining: "75", unlimited: false, overagePermitted: false },
+      }),
+    ).toThrow("checkQuota's completions has no percentRemaining");
+    expect(() =>
+      readQuota({
+        completions: { percentRemaining: 75, overagePermitted: false },
+      }),
+    ).toThrow("checkQuota's completions does not say whether it is unlimited");
+    expect(() =>
+      readQuota({ ...bare, copilotPlan: 3 } as never),
+    ).toThrow("checkQuota's copilotPlan is not text");
   });
 
   it("read checkStatus's answer as the status it would have said", () => {
@@ -351,10 +710,12 @@ describe("the pieces", () => {
   });
 
   it("draw the page by its state, every action on a key", () => {
+    const on: Switch = { on: true, source: "settings" };
+    const none: Usage = { kind: "none" };
     const keys = (state: Parameters<typeof regions>[0]) =>
       JSON.stringify(regions(state));
     expect(
-      keys({ running: false, status: undefined, signIn: undefined }),
+      keys({ running: false, status: undefined, signIn: undefined, on, usage: none }),
     ).toContain("starts with the first file an Editor opens");
     const flow = regions({
       running: true,
@@ -364,6 +725,8 @@ describe("the pieces", () => {
         command: { title: "Sign in", command: "x", arguments: [] },
         waiting: false,
       },
+      on,
+      usage: none,
     });
     expect(flow).toContainEqual({
       type: "badge",
@@ -371,11 +734,64 @@ describe("the pieces", () => {
       text: "ABCD-EFGH",
       tone: "accent",
     });
-    const buttons = flow.flatMap((node) =>
-      node.type === "toolbar" ? node.items : [],
-    );
-    for (const button of buttons)
-      expect(button.kind === "button" && button.key, JSON.stringify(button))
-        .toBeTruthy();
+    const quota = readQuota({
+      chat: { percentRemaining: 100, unlimited: true, overagePermitted: false },
+      completions: { percentRemaining: 75, unlimited: false, overagePermitted: false },
+      premiumInteractions: { percentRemaining: 0, unlimited: false, overagePermitted: false },
+      resetDate: "2027-01-01",
+      copilotPlan: "free",
+    });
+    const drawn = regions({
+      running: true,
+      status: { kind: "Normal", message: "", busy: false },
+      signIn: undefined,
+      on: { on: false, source: "run" },
+      usage: { kind: "known", quota },
+    });
+    // The switch, with its source and its key.
+    expect(drawn).toContainEqual({
+      type: "toolbar",
+      id: "switch",
+      items: [
+        {
+          kind: "text",
+          text: "Off for this run (:Copilot disable); your settings say on",
+        },
+        { kind: "button", action: ACTION.toggle, label: "Turn on", key: "e" },
+      ],
+    });
+    // The usage: a bar per limited kind, the unlimited one said.
+    expect(drawn).toContainEqual({
+      type: "progress",
+      id: "usage-completions",
+      value: 0.25,
+      label: "Code completions: 25% used",
+    });
+    expect(drawn).toContainEqual({
+      type: "text",
+      id: "usage-chat",
+      text: "Chat messages: unlimited",
+    });
+    expect(
+      regions({
+        running: true,
+        status: { kind: "Normal", message: "", busy: false },
+        signIn: undefined,
+        on,
+        usage: { kind: "failed", message: "Failed to fetch quota info" },
+      }),
+    ).toContainEqual({
+      type: "text",
+      id: "usage",
+      text: "Usage not known: Failed to fetch quota info",
+      tone: "error",
+    });
+    for (const state of [flow, drawn]) {
+      const buttons = state.flatMap((node) =>
+        node.type === "toolbar" ? node.items : [],
+      );
+      for (const button of buttons.filter((one) => one.kind === "button"))
+        expect(button.key, JSON.stringify(button)).toBeTruthy();
+    }
   });
 });

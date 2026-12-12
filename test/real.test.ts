@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 describe.runIf(RUN)("GitHub's Copilot language server", () => {
-  it("takes DevHub's initialize, says it is signed out, and refuses ghost text until signed in", async () => {
+  it("takes DevHub's initialize, says it is signed out, has no usage, and refuses ghost text until signed in", async () => {
     home = mkdtempSync(join(tmpdir(), "copilot-devhub-"));
     devhub = new DevHubStandIn(SERVER, {
       stderr: false,
@@ -54,18 +54,25 @@ describe.runIf(RUN)("GitHub's Copilot language server", () => {
       onDidChangeActive: () => none,
       copy: () => Promise.resolve(),
       setting: ((name: string) =>
-        name === "proxy_strict_ssl" ? true : "") as never,
+        name === "proxy_strict_ssl" || name === "enabled" ? true : "") as never,
       onDidChangeSettings: () => none,
       log: { info: () => undefined, error: (text) => logged.push(text) },
     });
     await devhub.start("0.0.0-test", "/nonexistent/workspace");
     await expect
       .poll(() => devhub!.statuses.at(-1), { timeout: 20_000 })
-      .toEqual({
-        text: "You are not signed into GitHub.",
-        tone: "error",
-        serving: false,
-      });
+      .toEqual(
+        expect.objectContaining({
+          text: "You are not signed into GitHub.",
+          tone: "error",
+          serving: false,
+        }),
+      );
+    // Signed out, the part asks for no usage; asked, the server has none.
+    expect(copilot.state.usage).toEqual({ kind: "signedOut" });
+    await expect(devhub.request("checkQuota", {})).rejects.toThrow(
+      "Not signed in",
+    );
     devhub.notify("textDocument/didOpen", {
       textDocument: {
         uri: "file:///nonexistent/workspace/a.py",
