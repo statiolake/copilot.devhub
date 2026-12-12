@@ -84,7 +84,7 @@ server that offers it).
 ```toml
 # settings.toml
 [extensions."statiolake/copilot.devhub"]
-version = "v0.2.0"   # a release tag; required
+version = "v0.3.0"   # a release tag; required
 ```
 
 Its own settings are DevHub's settings tree's, under `[copilot]` in your
