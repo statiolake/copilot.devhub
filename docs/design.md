@@ -22,7 +22,8 @@ DevHub's design of it is the "Copilot" section of DevHub's
 | --- | --- | --- |
 | Ghost text: asking for it while typing (75 ms after the last key, one cursor), drawing it, `<Tab>` accept, `<D-Right>` accept a word, `<M-]>`/`<M-[>` (and `<D-]>`/`<D-[>`) cycle, `<C-]>` dismiss, cancel on a move or leaving insert mode, `.` repeating accepted text, running the accepted item's `command` | DevHub (CP1) | It is the Editor's surface: any server with `textDocument/inlineCompletion` gets it |
 | Running the server, syncing every Editor's documents to it, `initialize` with the manifest's options, `window/showDocument`, `window/showMessageRequest` | DevHub (LS14, and the host API below) | DevHub's LSP client does this for every server |
-| `didChangeStatus` read and said; on and off; the usage (`checkQuota`); sign-in and sign-out; `didShowCompletion`/`didPartiallyAcceptCompletion`; `didFocus`; the proxy and GitHub Enterprise settings | here (`src/ui/`) | They are Copilot's own messages and choices |
+| `didChangeStatus` read and said; on and off; the usage (`checkQuota`, again on `copilot/quotaChange`; `copilot/quotaWarning` said); sign-in and sign-out; `didShowCompletion`/`didPartiallyAcceptCompletion`; `didFocus`; the proxy and GitHub Enterprise settings | here (`src/ui/`) | They are Copilot's own messages and choices |
+| What becomes of each message the server sends: heard here, DevHub's, declared not heard (with why), or never sent to this client | here (`src/ui/serverMessages.ts`, the one table) | No message is left to chance, and a notification nothing hears stays a real finding in DevHub's LSP trace |
 | Withholding a server: asking it for nothing while its part says so (`setStatus` `serving: false`, signed out), and per document while the setting its manifest names (`enabledBy`) is false for it | DevHub | Any part's server may need it (a sign-in it lacks, a person's off for a file) |
 
 ## Where it runs
@@ -118,6 +119,64 @@ file is DevHub's word, not this rule's (above). The status's
 own `command` (a sign in, a quota page), when it has one, is a button on
 the page.
 
+## The server's messages
+
+Every message the pinned server (1.576.0) sends a client is in one table,
+`src/ui/serverMessages.ts`, enumerated from its bundle (`dist/main.js`:
+its message types and where it sends them) and its README, each with its
+fate and why:
+
+- **Heard here**: `didChangeStatus` (the status), `copilot/quotaChange`
+  (the usage changed: `checkQuota` is asked again; its own snapshot is
+  not read, so the usage has one source), `copilot/quotaWarning` (a
+  threshold crossed: a notice in the server's words, warning or info by
+  its `severity`).
+- **DevHub's**: `window/logMessage` (the LSP trace), `window/showMessage`,
+  `$/progress`; the requests `window/showMessageRequest`,
+  `window/showDocument`, `workspace/configuration`,
+  `workspace/workspaceFolders`, `client/registerCapability` and
+  `unregisterCapability`, `window/workDoneProgress/create`,
+  `workspace/applyEdit`.
+- **Declared not heard** (`languages.ignoreNotifications`, each with its
+  reason, so DevHub's trace records no anomaly for them and `:lsp info`
+  says why): `statusNotification` and `didChangeStatus/v2` (below);
+  `featureFlagsNotification` and `conversation/preconditionsNotification`
+  (sent with each Copilot token, for chat and agent mode);
+  `copilot/customAgent|customSkill|customPrompt|customInstruction|hook/didChange`,
+  `copilot/plugins/didChange` (the real server sends these at start,
+  signed out too), `copilot/mcpTools`, `copilot/mcpRuntimeLogs`,
+  `copilot/ide/sessionStateChanged`.
+- **Never sent to this client**: what the server sends only to a client
+  that gives a `copilotCapabilities` flag DevHub does not
+  (`copilot/didChangeFeatureFlags`, `copilot/ipCodeCitation`,
+  `copilot/didChangeManagedSettings`, the requests `copilot/related`,
+  `copilot/watchedFiles`, `copilot/token`, `copilot/fetch*`,
+  `copilot/mcpElicitation`, `copilot/readMcpSamplingConfig`), or during
+  requests this part never makes (panel completions, `signInWithDeviceFlow`,
+  chat turns and agents, the Copilot CLI's IDE bridge). Not declared: if
+  one came, the trace's anomaly would be right.
+
+**One status, read once.** The server says each change of its status
+three times (its `NotificationStatusReporter`): `statusNotification`
+(`{ busy, kind, status, message }`, `status` `InProgress` while busy: the
+legacy form), `didChangeStatus` (`{ busy, kind, message, command }`, the
+README's) and `didChangeStatus/v2` (`{ statuses: [...] }`, only the
+category that changed: `auth` with `kind`, `message`, `askToReSignin` and
+the sign-in `result` (`status`, `user`); `cls` with `kind`, `message`,
+`inactive`; `completion` with `busy`). v2 is richer in the sign-in's
+detail, but it drops the `command` (the session-expired "Sign In", the
+quota's "Learn More") that the page offers as a button, and it is not
+the README's. So `didChangeStatus` stays the one source of the language
+item and the page; the other two are declared not heard.
+
+**`[relatedFiles] unknown language go`** is the server's own warning, once
+per language: its related-files providers cover C, C++, C# and
+TypeScript/JavaScript, and for another language it logs this. A client
+can add files through `copilot/related` only if it gives
+`copilotCapabilities.related` and answers that request; the README does
+not document it, it is optional, and DevHub has no provider to answer
+with, so it is left as it is.
+
 ## Usage
 
 `checkQuota` (no params) answers, for the signed-in account, `chat`,
@@ -181,7 +240,11 @@ again on each change.
 
 - `test/copilot.test.ts`: the part against `test/fakeServer.mjs`, a fake
   server speaking the README's messages as the real one does (probed at
-  1.576.0: the unprompted `Error` status, error 1000 for ghost text while
+  1.576.0: each status change in its three forms, `featureFlagsNotification`
+  and `conversation/preconditionsNotification` at start,
+  `copilot/quotaChange` after a completion, `copilot/quotaWarning`; the
+  stand-in says, as DevHub's trace does, each notification nothing hears
+  and none declares: none is left; the unprompted `Error` status, error 1000 for ghost text while
   signed out, `signIn`, `finishDeviceFlow` through `window/showDocument`,
   `signOut`, `busy` around a completion, `checkQuota`'s answer and its
   failure signed out), driven by `test/devhub.ts` as DevHub drives the
@@ -191,4 +254,5 @@ again on each change.
   and its failures shown; the commands through `activate`.
 - `test/real.test.ts`: the same against GitHub's server, when it is here
   and `COPILOT_REAL_SERVER=1`; signed out, in a scratch home: no usage is
-  asked, and `checkQuota` asked fails "Not signed in". It never signs in.
+  asked, `checkQuota` asked fails "Not signed in", and every notification
+  it sends is heard or declared (no anomaly). It never signs in.

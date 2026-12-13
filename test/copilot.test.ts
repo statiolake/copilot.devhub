@@ -23,6 +23,7 @@ import {
   type CopilotStatus,
   type Switch,
 } from "../src/ui/status.js";
+import { HEARD, IGNORED, SERVER_MESSAGES } from "../src/ui/serverMessages.js";
 import { fileUri } from "../src/ui/uri.js";
 import { DevHubStandIn, FakeSettings, MANIFEST } from "./devhub.js";
 
@@ -207,6 +208,93 @@ describe("Copilot against a fake of its server", () => {
       .toEqual(expect.objectContaining({ serving: false }));
     expect(seen.logged).toEqual([]);
     copilot.dispose();
+  });
+
+  it("hears each status change once (didChangeStatus), declares the server's other notifications it has no use for, and leaves no anomaly", async () => {
+    devhub = new DevHubStandIn(FAKE);
+    const { deps: d, seen } = deps(devhub.languages);
+    const heard: string[] = [];
+    const languages: Deps["languages"] = {
+      ...devhub.languages,
+      onNotification: (server, method, fn) =>
+        devhub!.languages.onNotification(server, method, (params) => {
+          heard.push(method);
+          fn(params);
+        }),
+    };
+    const copilot = new Copilot({ ...d, languages });
+    // Declared at once, each with why.
+    expect(Object.keys(devhub.ignored).sort()).toEqual(
+      Object.keys(IGNORED).sort(),
+    );
+    expect(devhub.ignored["statusNotification"]).toMatch(/legacy form of didChangeStatus/u);
+    expect(devhub.ignored["didChangeStatus/v2"]).toMatch(/same change again/u);
+    const statuses: CopilotStatus[] = [];
+    copilot.onDidChange(() => {
+      const one = copilot.state.status;
+      if (one !== undefined && one !== statuses.at(-1)) statuses.push(one);
+    });
+    await devhub.start("9.9.9");
+    await expect.poll(() => statuses.length).toBe(1);
+    await copilot.signIn();
+    await expect.poll(() => copilot.state.status?.kind).toBe("Normal");
+    const quotas = async () =>
+      (await devhub!.received()).filter((one) => one.method === "checkQuota")
+        .length;
+    await expect.poll(() => copilot.state.usage.kind).toBe("known");
+    const before = await quotas();
+    expect(await devhub.typed("file:///w/a.py")).toBeDefined();
+    // busy and not busy: two changes, each taken once.
+    await expect.poll(() => statuses.length).toBe(4);
+    expect(statuses.map((one) => `${one.kind}${one.busy ? " busy" : ""}`)).toEqual([
+      "Error",
+      "Normal",
+      "Normal busy",
+      "Normal",
+    ]);
+    // `copilot/quotaChange` after the completion: the usage asked again.
+    await expect.poll(quotas).toBe(before + 1);
+    // `copilot/quotaWarning`: a notice in the server's words.
+    await devhub.request("fake/quotaWarning", {
+      message: "You have used 90% of your code completions.",
+    });
+    await expect
+      .poll(() => seen.notified.at(-1))
+      .toEqual(["warning", "Copilot: You have used 90% of your code completions."]);
+    await copilot.signOut();
+    await expect.poll(() => statuses.length).toBe(5);
+    // The server said each change three times; one form was heard.
+    expect(heard.filter((one) => one === "didChangeStatus")).toHaveLength(5);
+    expect(devhub.anomalies).toEqual([]);
+    expect(seen.logged).toEqual([]);
+    copilot.dispose();
+  });
+
+  it("names a fate and a reason for every message of the server's, and hears exactly the ones it names its own", () => {
+    for (const one of SERVER_MESSAGES) expect(one.why.trim(), one.method).not.toBe("");
+    const methods = SERVER_MESSAGES.map((one) => one.method);
+    expect(new Set(methods).size).toBe(methods.length);
+    expect(HEARD).toEqual(["didChangeStatus", "copilot/quotaChange", "copilot/quotaWarning"]);
+    for (const method of ["statusNotification", "didChangeStatus/v2", "featureFlagsNotification"])
+      expect(IGNORED[method], method).toBeDefined();
+    // What a part hears, it registers; nothing else.
+    const registered: string[] = [];
+    const none: Disposable = { dispose: () => undefined };
+    const { deps: d } = deps({
+      sendRequest: () => Promise.reject(new Error("not running")),
+      sendNotification: () => undefined,
+      onNotification: (_server, method) => {
+        registered.push(method);
+        return none;
+      },
+      middleware: () => none,
+      setStatus: () => undefined,
+      ignoreNotifications: () => undefined,
+    });
+    new Copilot(d).dispose();
+    expect(
+      registered.filter((one) => !one.startsWith("devhub/")).sort(),
+    ).toEqual([...HEARD].sort());
   });
 
   it("tells the server what DevHub did with ghost text, as Copilot's own notifications, and the focus", async () => {
@@ -418,6 +506,7 @@ describe("Copilot against a fake of its server", () => {
       middleware: () => ({ dispose: () => undefined }),
       setStatus: (_server: string, status: ServerStatus | undefined) =>
         statuses.push(status),
+      ignoreNotifications: () => undefined,
     };
     const commands = new Map<string, (args: readonly string[]) => unknown>();
     const notified: string[] = [];
@@ -541,6 +630,7 @@ describe("Copilot against a fake of its server", () => {
       onRequest: () => ({ dispose: () => undefined }),
       middleware: () => ({ dispose: () => undefined }),
       setStatus: () => undefined,
+      ignoreNotifications: () => undefined,
     } as unknown as Deps["languages"];
     const { deps: d, seen } = deps(refusing);
     const copilot = new Copilot(d);

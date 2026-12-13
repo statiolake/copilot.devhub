@@ -11,6 +11,10 @@
  * does (a language's value, this run's over the file's, before the global
  * one); the stand-in gives the server a file only while the server's
  * `enabledBy` setting is true for its language, as DevHub's client does.
+ * A notification of the server's that nothing hears (DevHub's client, the
+ * part's `onNotification`) and the part did not declare it ignores
+ * (`ignoreNotifications`) is an anomaly, as in DevHub's LSP trace
+ * (`anomalies`); `$/` ones a client may ignore.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -42,6 +46,14 @@ export const MANIFEST = JSON.parse(
 };
 
 type Values = { [name: string]: Json };
+
+/** The server's notifications DevHub's client hears itself. */
+const DEVHUB_HEARS: ReadonlySet<string> = new Set([
+  "window/logMessage",
+  "window/showMessage",
+  "textDocument/publishDiagnostics",
+  "telemetry/event",
+]);
 
 /** The extension's settings as DevHub layers them: the files and this run, each global and per language. */
 export class FakeSettings {
@@ -127,6 +139,10 @@ export class DevHubStandIn {
   readonly shown: Json[] = [];
   /** Every `setStatus` the part made, in order. */
   readonly statuses: (ServerStatus | undefined)[] = [];
+  /** The notifications DevHub's trace would say nothing hears, in order. */
+  readonly anomalies: string[] = [];
+  /** What the part declared it does not hear, with why. */
+  ignored: { readonly [method: string]: string } = {};
 
   /** The settings DevHub resolves the server's gate by (`enabledBy`). */
   readonly settings: FakeSettings;
@@ -167,6 +183,7 @@ export class DevHubStandIn {
     | "onNotification"
     | "middleware"
     | "setStatus"
+    | "ignoreNotifications"
   > = {
     sendRequest: async <T extends Json | void = Json>(
       server: string,
@@ -203,6 +220,13 @@ export class DevHubStandIn {
     setStatus: (server, status) => {
       this.#own(server);
       this.statuses.push(status);
+    },
+    ignoreNotifications: (server, methods) => {
+      this.#own(server);
+      for (const [method, why] of Object.entries(methods))
+        if (why.trim() === "")
+          throw new Error(`ignoreNotifications gives no reason for ${method}`);
+      this.ignored = { ...methods };
     },
   };
 
@@ -354,7 +378,16 @@ export class DevHubStandIn {
       }
       return;
     }
-    for (const fn of this.#listeners.get(message.method) ?? [])
-      fn(message.params ?? null);
+    const listeners = this.#listeners.get(message.method);
+    if (
+      (listeners === undefined || listeners.size === 0) &&
+      !DEVHUB_HEARS.has(message.method) &&
+      !message.method.startsWith("$/") &&
+      this.ignored[message.method] === undefined
+    )
+      this.anomalies.push(
+        `the notification ${message.method}, which nothing here hears`,
+      );
+    for (const fn of listeners ?? []) fn(message.params ?? null);
   }
 }

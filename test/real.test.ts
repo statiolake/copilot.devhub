@@ -90,6 +90,9 @@ describe.runIf(RUN)("GitHub's Copilot language server", () => {
         formattingOptions: { tabSize: 4, insertSpaces: true },
       }),
     ).rejects.toThrow("Not authenticated");
+    // Every notification it sent was heard, by DevHub or the part, or
+    // declared not heard (its status's other two forms among them).
+    expect(devhub.anomalies).toEqual([]);
     expect(logged).toEqual([]);
     copilot.dispose();
   }, 60_000);

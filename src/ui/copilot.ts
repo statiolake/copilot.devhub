@@ -16,9 +16,15 @@
  *   language item's word by one rule (`itemStatus`,
  *   `status.ts`), set again whenever any of them changes, and the page's.
  *   A part that starts after the server said it asks (`checkStatus`,
- *   `probe`).
+ *   `probe`). The server says each change twice more
+ *   (`statusNotification`, `didChangeStatus/v2`): declared not heard, with
+ *   why, as is every message of the server's this part has no use for
+ *   (`serverMessages.ts`, the one table of them).
  * - **Usage.** `checkQuota`, asked when the server's status changes while
- *   signed in, and when the person asks (`:Copilot usage`, the page).
+ *   signed in, when the server says the usage changed
+ *   (`copilot/quotaChange`), and when the person asks (`:Copilot usage`,
+ *   the page). A threshold the server says was crossed
+ *   (`copilot/quotaWarning`) is a notice.
  * - **Sign-in** (the README's "Authentication"): `signIn` answers a
  *   `userCode` and a `command`. The code is put on the clipboard and shown
  *   (the quick pick, and the page while it lasts); when the person goes
@@ -56,6 +62,7 @@ import {
   type LspCommand,
   type Switch,
 } from "./status.js";
+import { IGNORED } from "./serverMessages.js";
 import { fileUri } from "./uri.js";
 
 /** The server's `id` in the manifest. */
@@ -76,6 +83,7 @@ export interface Deps {
     | "onNotification"
     | "middleware"
     | "setStatus"
+    | "ignoreNotifications"
   >;
   notify(kind: "info" | "warning" | "error", text: string): void;
   ask<T extends string>(
@@ -138,9 +146,16 @@ export class Copilot {
   constructor(deps: Deps) {
     this.#deps = deps;
     const { languages } = deps;
+    languages.ignoreNotifications(SERVER, IGNORED);
     this.#subscriptions.push(
       languages.onNotification(SERVER, "didChangeStatus", (params) => {
         this.#heard(params);
+      }),
+      languages.onNotification(SERVER, "copilot/quotaChange", () => {
+        if (this.#running) void this.refreshUsage();
+      }),
+      languages.onNotification(SERVER, "copilot/quotaWarning", (params) => {
+        this.#quotaWarning(params);
       }),
       languages.onNotification(SERVER, INLINE_EVENTS.shown, (params) => {
         this.#tell("textDocument/didShowCompletion", params, ["item"]);
@@ -447,6 +462,20 @@ export class Copilot {
   dispose(): void {
     for (const one of this.#subscriptions.splice(0)) one.dispose();
     this.#listeners.clear();
+  }
+
+  /** `copilot/quotaWarning` (`{ title, message, severity }`): its message, as a notice of its severity. */
+  #quotaWarning(params: Json): void {
+    const warning = objectOf(params);
+    const message = warning?.["message"];
+    if (typeof message !== "string" || message.trim() === "") {
+      this.#deps.log.error("a quota warning Copilot sent has no message");
+      return;
+    }
+    this.#deps.notify(
+      warning?.["severity"] === "warning" ? "warning" : "info",
+      `Copilot: ${message}`,
+    );
   }
 
   async #execute(command: LspCommand): Promise<void> {
