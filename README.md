@@ -8,7 +8,7 @@ The design is [`docs/design.md`](docs/design.md).
 
 ## What it needs
 
-- A DevHub with extension API 3 (`apiVersion: 3`; DevHub `7270b509` or
+- A DevHub with extension API 3 (`apiVersion: 3`; DevHub `62ad1939` or
   later): another API refuses this release at install.
 - A GitHub account with Copilot (Copilot Free included).
 
