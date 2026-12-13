@@ -5,12 +5,18 @@
  * has it ask the server instead (`Copilot.probe`). Whether a file is
  * served is DevHub's, by the setting `enabled` (the manifest's
  * `enabledBy`). One `Copilot` for all of DevHub (its server is DevHub's, on this Mac), the
- * `:Copilot` commands and palette entries, and a page per Editor that
- * opens it.
+ * `:Copilot` commands and palette entries, and a dashboard per Editor
+ * that opens it.
  */
 import type { ExtensionContext, PartModule } from "@devhub/api";
-import { Copilot } from "./copilot.js";
+import { Copilot, type Scope } from "./copilot.js";
 import { CopilotPage } from "./page.js";
+
+/** The switches' scopes, as the commands name them after their id. */
+const SCOPES: Readonly<Record<string, Scope>> = {
+  "--language": "language",
+  "--buffer": "buffer",
+};
 
 const part: PartModule = {
   activate(ctx: ExtensionContext) {
@@ -34,34 +40,57 @@ const part: PartModule = {
 
     // `:Copilot <id>` and the palette's entries, each bindable as
     // `ext:statiolake/copilot.devhub:<id>` (`:Copilot` alone opens the
-    // page). None takes words. A failure is the command's: DevHub says it.
+    // dashboard too). A failure is the command's: DevHub says it, and the
+    // dashboard keeps it as the last error.
+    const kept = async (run: () => void | Promise<void>): Promise<void> => {
+      try {
+        await run();
+      } catch (failure: unknown) {
+        copilot.noteError(
+          failure instanceof Error ? failure.message : String(failure),
+        );
+        throw failure;
+      }
+    };
     const command = (id: string, run: () => void | Promise<void>): void => {
       ctx.commands.register(id, (args) => {
         if (args.length > 0)
           throw new Error(`:Copilot ${id} takes no words, not ${args.join(" ")}`);
-        return run();
+        return kept(run);
       });
     };
-    // The switches: everywhere, or `--language` for the current file's.
+    // The switches: everywhere, or `--language` / `--buffer` for the
+    // file an Editor last showed.
     const switched = (id: string, to: boolean | "toggle"): void => {
-      ctx.commands.register(id, (args) => {
-        const language = args.length === 1 && args[0] === "--language";
-        if (args.length > 0 && !language)
-          throw new Error(
-            `:Copilot ${id} takes only --language, not ${args.join(" ")}`,
-          );
-        return copilot.setEnabled(to, language ? "language" : "everywhere");
-      });
+      ctx.commands.register(
+        id,
+        (args) => {
+          const scope = args.length === 1 ? SCOPES[args[0]!] : undefined;
+          if (args.length > 0 && scope === undefined)
+            throw new Error(
+              `:Copilot ${id} takes only --language or --buffer, not ${args.join(" ")}`,
+            );
+          return kept(() => copilot.setEnabled(to, scope ?? "everywhere"));
+        },
+        (before) => (before.length === 0 ? Object.keys(SCOPES) : []),
+      );
     };
-    command("status", () => {
-      ctx.ui.notify("info", copilot.describe());
+    // The dashboard, where the last file an Editor showed is (the click
+    // on the status bar's word comes from that Editor).
+    command("dashboard", async () => {
+      const workspace =
+        copilot.workspace ?? (await ctx.ui.active())?.workspace.id;
+      if (workspace === undefined)
+        throw new Error(
+          "no Editor has shown a file yet: open one, then :Copilot dashboard",
+        );
+      await ctx.pages.show(workspace);
     });
     command("signin", () => copilot.signIn());
     command("signout", () => copilot.signOut());
     switched("enable", true);
     switched("disable", false);
     switched("toggle", "toggle");
-    command("usage", () => copilot.usage());
 
     ctx.pages.onOpen((page) => {
       const shown = new CopilotPage(page, copilot, say);

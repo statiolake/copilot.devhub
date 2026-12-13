@@ -9,12 +9,16 @@
  *   manifest's `enabledBy`): DevHub gives the server a file only while its
  *   value for that file is true (its buffer's, its language's, or the
  *   global one), and says where it is off. This part holds no switch of
- *   its own: `:Copilot enable|disable|toggle` set the setting's value for
- *   this run, everywhere or (`--language`) for the current file's
- *   language (`setEnabled`), as `:setglobal` and `:setlanguage` do.
+ *   its own: `:Copilot enable|disable|toggle` and the dashboard's
+ *   switches set the setting's value for this run (`setEnabled`,
+ *   `dropEnabled`), everywhere, for the file's language (`--language`) or
+ *   for its buffer (`--buffer`), as `:setglobal`, `:setlanguage` and
+ *   `:setbuffer` do. The file is the last one an Editor showed: the
+ *   dashboard, a window of its own, is about the file beside it.
  * - **Status.** The server's `didChangeStatus` and the usage become the
  *   language item's word by one rule (`itemStatus`,
- *   `status.ts`), set again whenever any of them changes, and the page's.
+ *   `status.ts`), set again whenever any of them changes, and the
+ *   dashboard's (`page.ts`), which a click on that item opens.
  *   A part that starts after the server said it asks (`checkStatus`,
  *   `probe`). The server says each change twice more
  *   (`statusNotification`, `didChangeStatus/v2`): declared not heard, with
@@ -22,8 +26,8 @@
  *   (`serverMessages.ts`, the one table of them).
  * - **Usage.** `checkQuota`, asked when the server's status changes while
  *   signed in, when the server says the usage changed
- *   (`copilot/quotaChange`), and when the person asks (`:Copilot usage`,
- *   the page). A threshold the server says was crossed
+ *   (`copilot/quotaChange`), and when the dashboard opens or is asked.
+ *   A threshold the server says was crossed
  *   (`copilot/quotaWarning`) is a notice.
  * - **Sign-in** (the README's "Authentication"): `signIn` answers a
  *   `userCode` and a `command`. The code is put on the clipboard and shown
@@ -31,7 +35,10 @@
  *   on, the command runs (`workspace/executeCommand`), and the server opens
  *   GitHub's page with `window/showDocument`, which DevHub opens in the
  *   Workspace's own browser. The new state comes as a status. `signOut`.
- *   The token is the server's own business: it never passes through here.
+ *   The token is the server's own business: it never passes through here;
+ *   the account's name is `checkStatus`'s `user`, asked once signed in.
+ * - **The last error**: the last failure of the part's own (a command, the
+ *   usage) or warning of the server's, kept for the dashboard.
  * - **Ghost text's events.** DevHub tells this part when an item was shown
  *   or partly accepted (`devhub/inlineCompletion/didShow`,
  *   `didPartiallyAccept`); they go to the server as Copilot's own
@@ -49,7 +56,7 @@ import type {
   Languages,
   Log,
 } from "@devhub/api";
-import { quotaLine, readQuota, type Usage } from "./quota.js";
+import { readQuota, type Usage } from "./quota.js";
 import {
   itemStatus,
   objectOf,
@@ -57,10 +64,9 @@ import {
   readStatus,
   said,
   statusOfCheck,
-  switchText,
   type CopilotStatus,
   type LspCommand,
-  type Switch,
+  type Scopes,
 } from "./status.js";
 import { IGNORED } from "./serverMessages.js";
 import { fileUri } from "./uri.js";
@@ -94,11 +100,14 @@ export interface Deps {
   copy(text: string): Promise<void>;
   /** A setting's value: global, or (`at`) for a language's files. */
   setting<T extends Json>(name: string, at?: { readonly languageId: string }): T;
-  /** Set a setting's value for this run, global or (`at`) a language's (`settings.set`). */
+  /**
+   * Set a setting's value for this run (`settings.set`): global, a
+   * language's, or a file's buffer's own; `undefined` drops it.
+   */
   setSetting(
     name: string,
-    value: boolean,
-    at?: { readonly languageId: string },
+    value: boolean | undefined,
+    at?: { readonly languageId: string } | { readonly file: string },
   ): Promise<void>;
   onDidChangeSettings(fn: () => void): Disposable;
   readonly log: Log;
@@ -112,15 +121,22 @@ export interface DeviceFlow {
   readonly waiting: boolean;
 }
 
-/** What the page draws. */
+/** A scope of the setting `enabled` the switches set. */
+export type Scope = "everywhere" | "language" | "buffer";
+
+/** What the dashboard draws. */
 export interface CopilotState {
   /** The server has spoken since this part started: it is running. */
   readonly running: boolean;
   readonly status: CopilotStatus | undefined;
   readonly signIn: DeviceFlow | undefined;
-  /** Whether Copilot is on, for the current file and everywhere. */
-  readonly on: Switch;
+  /** The signed-in account (`checkStatus`'s `user`), once known. */
+  readonly account: string | undefined;
+  /** Whether Copilot is on, at each scope. */
+  readonly scopes: Scopes;
   readonly usage: Usage;
+  /** The last failure or warning, with when. */
+  readonly lastError: { readonly text: string; readonly at: Date } | undefined;
 }
 
 const onOff = (on: boolean): string => (on ? "on" : "off");
@@ -137,6 +153,10 @@ export class Copilot {
   #status: CopilotStatus | undefined;
   #signIn: DeviceFlow | undefined;
   #active: ActiveEditor | undefined;
+  /** The last file an Editor showed: what the scopes are about. */
+  #file: ActiveEditor | undefined;
+  #account: string | undefined;
+  #lastError: CopilotState["lastError"];
   #usage: Usage = { kind: "none" };
   /** The last `checkQuota` asked: an older answer is not taken. */
   #usageAsked = 0;
@@ -175,8 +195,10 @@ export class Copilot {
       }),
       deps.onDidChangeActive((active) => {
         this.#active = active;
+        // A window with no file (the dashboard itself) leaves the file be.
+        if (active !== undefined) this.#file = active;
         this.#focus();
-        // Its value of `enabled` is the switch the page shows.
+        // Its values of `enabled` are the switches the dashboard shows.
         this.#changed();
       }),
       deps.onDidChangeSettings(() => {
@@ -194,50 +216,72 @@ export class Copilot {
       running: this.#running,
       status: this.#status,
       signIn: this.#signIn,
-      on: this.on,
+      account: this.#account,
+      scopes: this.scopes,
       usage: this.#usage,
+      lastError: this.#lastError,
     };
   }
 
+  /** The Workspace of the last file an Editor showed: where the dashboard opens. */
+  get workspace(): string | undefined {
+    return this.#file?.workspace.id;
+  }
+
   /**
-   * Whether Copilot is on: for the current file, as DevHub resolves
-   * `enabled` for it (`ActiveEditor.settings`, with where it comes from),
-   * and everywhere (the global value).
+   * Whether Copilot is on at each scope: everywhere (the global value),
+   * and for the last file an Editor showed, its language's and its
+   * buffer's, as DevHub resolves them (`ActiveEditor.settings` says the
+   * buffer's own value and where the value in effect comes from).
    */
-  get on(): Switch {
+  get scopes(): Scopes {
     const everywhere = this.#deps.setting<boolean>("enabled");
-    const active = this.#active;
-    if (active === undefined) return { on: everywhere, everywhere };
-    const own = active.settings?.["enabled"];
+    const file = this.#file;
+    if (file === undefined) return { everywhere };
+    const language = file.languageId;
+    const forLanguage = this.#deps.setting<boolean>("enabled", {
+      languageId: language,
+    });
+    const said = file.settings?.["enabled"];
+    const own =
+      said?.from === "this buffer" && typeof said.value === "boolean"
+        ? said.value
+        : undefined;
     return {
-      on:
-        typeof own?.value === "boolean"
-          ? own.value
-          : this.#deps.setting<boolean>("enabled", {
-              languageId: active.languageId,
-            }),
       everywhere,
-      language: active.languageId,
-      ...(own === undefined ? {} : { from: own.from }),
+      language: {
+        id: language,
+        on: forLanguage,
+        // Under the buffer's own value the language's source is not said.
+        own:
+          own !== undefined || said === undefined
+            ? undefined
+            : said.from.startsWith(`${language}, `),
+      },
+      buffer: {
+        file: file.file,
+        on: own ?? forLanguage,
+        own: own !== undefined,
+        ...(said === undefined ? {} : { from: said.from }),
+      },
     };
   }
 
   /**
-   * `:Copilot enable|disable|toggle`: the setting `enabled` for this run,
-   * everywhere (`:setglobal copilot.enabled`) or for the current file's
-   * language (`--language`, `:setlanguage copilot.enabled`); `toggle`
+   * `:Copilot enable|disable|toggle` and the dashboard's switches: the
+   * setting `enabled` for this run, everywhere (`:setglobal
+   * copilot.enabled`), for the file's language (`--language`,
+   * `:setlanguage`) or its buffer (`--buffer`, `:setbuffer`); `toggle`
    * turns over the value in effect there. As the VS Code-era dashboard's
-   * two switches: everywhere, and for the current language, which goes
-   * before everywhere's. Said.
+   * switches: everywhere, and for the current language, which goes before
+   * everywhere's; a buffer's goes before both. Said.
    */
-  async setEnabled(
-    to: boolean | "toggle",
-    where: "everywhere" | "language",
-  ): Promise<void> {
+  async setEnabled(to: boolean | "toggle", where: Scope): Promise<void> {
+    const scopes = this.scopes;
     if (where === "everywhere") {
-      const on = to === "toggle" ? !this.#deps.setting<boolean>("enabled") : to;
+      const on = to === "toggle" ? !scopes.everywhere : to;
       await this.#deps.setSetting("enabled", on);
-      const language = this.#active?.languageId;
+      const language = scopes.language?.id;
       const own =
         language === undefined
           ? on
@@ -252,19 +296,83 @@ export class Copilot {
       );
       return;
     }
-    const language = this.#active?.languageId;
-    if (language === undefined)
+    const { language, buffer } = scopes;
+    if (language === undefined || buffer === undefined)
       throw new Error(
-        "no file is current in an Editor: --language is the current file's language",
+        `no Editor has shown a file yet: --${where} is that file's ${where}`,
       );
-    const at = { languageId: language };
-    const on =
-      to === "toggle" ? !this.#deps.setting<boolean>("enabled", at) : to;
-    await this.#deps.setSetting("enabled", on, at);
+    if (where === "language") {
+      const on = to === "toggle" ? !language.on : to;
+      await this.#deps.setSetting("enabled", on, { languageId: language.id });
+      this.#deps.notify(
+        "info",
+        `Copilot: ${onOff(on)} for ${language.id}, for this run${
+          buffer.own && buffer.on !== on
+            ? ` (this buffer has its own value: ${onOff(buffer.on)})`
+            : ""
+        }`,
+      );
+      return;
+    }
+    const on = to === "toggle" ? !buffer.on : to;
+    await this.#deps.setSetting("enabled", on, { file: buffer.file });
+    this.#ownValue(on);
     this.#deps.notify(
       "info",
-      `Copilot: ${onOff(on)} for ${language}, for this run`,
+      `Copilot: ${onOff(on)} for this buffer (${basename(buffer.file)})`,
     );
+  }
+
+  /**
+   * Drop the language's or the buffer's value for this run, so the one
+   * under it shows through (`:setlanguage --unset`, `:setbuffer --unset`).
+   * Said.
+   */
+  async dropEnabled(where: "language" | "buffer"): Promise<void> {
+    const { language, buffer } = this.scopes;
+    if (language === undefined || buffer === undefined)
+      throw new Error(
+        `no Editor has shown a file yet: --${where} is that file's ${where}`,
+      );
+    if (where === "language") {
+      await this.#deps.setSetting("enabled", undefined, {
+        languageId: language.id,
+      });
+      this.#deps.notify(
+        "info",
+        `Copilot: ${language.id} as everywhere, for this run (a value in editor-settings.toml stands)`,
+      );
+      return;
+    }
+    await this.#deps.setSetting("enabled", undefined, { file: buffer.file });
+    this.#ownValue(undefined);
+    this.#deps.notify(
+      "info",
+      `Copilot: this buffer (${basename(buffer.file)}) as ${language.id}`,
+    );
+  }
+
+  /** The buffer's own value as just set: DevHub says it again only when its window is current. */
+  #ownValue(value: boolean | undefined): void {
+    const file = this.#file;
+    if (file === undefined) return;
+    const rest = Object.fromEntries(
+      Object.entries(file.settings ?? {}).filter(([key]) => key !== "enabled"),
+    );
+    this.#file = {
+      ...file,
+      settings:
+        value === undefined
+          ? rest
+          : { ...rest, enabled: { value, from: "this buffer" } },
+    };
+    this.#changed();
+  }
+
+  /** A failure or a warning, kept for the dashboard. */
+  noteError(text: string): void {
+    this.#lastError = { text, at: new Date() };
+    this.#changed();
   }
 
   /**
@@ -293,30 +401,14 @@ export class Copilot {
       const message = failureText(failure);
       this.#deps.log.error(`Copilot's usage could not be had: ${message}`);
       usage = { kind: "failed", message };
+      if (asked === this.#usageAsked)
+        this.#lastError = {
+          text: `the usage could not be had: ${message}`,
+          at: new Date(),
+        };
     }
     if (asked === this.#usageAsked) this.#setUsage(usage);
     return usage;
-  }
-
-  /** `:Copilot usage`: asked again, and said in one line; why not, as the command's failure. */
-  async usage(): Promise<void> {
-    if (!this.#running)
-      throw new Error(
-        "Copilot's server is not running: it starts with the first file an Editor opens",
-      );
-    const usage = await this.refreshUsage();
-    switch (usage.kind) {
-      case "known":
-        this.#deps.notify("info", `Copilot: ${quotaLine(usage.quota)}`);
-        return;
-      case "signedOut":
-        throw new Error("Copilot has no usage while signed out (:Copilot signin)");
-      case "failed":
-        throw new Error(`Copilot's usage could not be had: ${usage.message}`);
-      default:
-        // Asked again meanwhile: that answer is said where usage is shown.
-        return;
-    }
   }
 
   /** Called on each change of `state`. */
@@ -338,17 +430,6 @@ export class Copilot {
     };
   }
 
-  /** `:Copilot status`: one line, the state and the switch. */
-  describe(): string {
-    const switched = switchText(this.on);
-    if (!this.#running)
-      return `Copilot: its server starts with the first file an Editor opens. ${switched}`;
-    const status = this.#status;
-    if (status === undefined) return `Copilot: running, no status yet. ${switched}`;
-    const state = said(status).replace(/\.$/u, "");
-    return `Copilot: ${state}${status.busy ? " (working)" : ""}. ${switched}`;
-  }
-
   /**
    * Asks the server how it stands (`checkStatus`), for a part started after
    * the server said so unprompted: DevHub starts the part when it is first
@@ -368,6 +449,7 @@ export class Copilot {
     let status: CopilotStatus;
     try {
       status = statusOfCheck(answer);
+      this.#account = accountOf(answer);
     } catch (failure: unknown) {
       this.#deps.log.error(
         `Copilot's checkStatus cannot be read: ${failureText(failure)}`,
@@ -507,8 +589,30 @@ export class Copilot {
     this.#changed();
     // The usage is the account's: asked again when the server's word
     // changes (a sign-in, a sign-out, a warning), not at each `busy`.
-    if (before?.kind !== status.kind || before.message !== status.message)
+    if (before?.kind !== status.kind || before.message !== status.message) {
+      if (status.kind === "Warning") this.noteError(said(status));
+      if (status.kind !== "Normal") this.#account = undefined;
+      else if (before?.kind !== "Normal") void this.#askAccount();
       void this.refreshUsage();
+    }
+  }
+
+  /** The signed-in account's name (`checkStatus`'s `user`); none is no news. */
+  async #askAccount(): Promise<void> {
+    try {
+      const answer = await this.#deps.languages.sendRequest(
+        SERVER,
+        "checkStatus",
+        {},
+      );
+      if (this.#status?.kind !== "Normal") return;
+      this.#account = accountOf(answer);
+      this.#changed();
+    } catch (failure: unknown) {
+      this.#deps.log.error(
+        `Copilot's account could not be had: ${failureText(failure)}`,
+      );
+    }
   }
 
   #setUsage(usage: Usage): void {
@@ -567,6 +671,17 @@ export class Copilot {
     this.#publish();
     for (const fn of this.#listeners) fn();
   }
+}
+
+/** `checkStatus`'s `user`, when it names one. */
+function accountOf(answer: Json): string | undefined {
+  const user = objectOf(answer)?.["user"];
+  return typeof user === "string" && user.trim() !== "" ? user : undefined;
+}
+
+/** A path's last name. */
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /**

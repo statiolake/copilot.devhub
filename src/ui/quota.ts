@@ -130,17 +130,26 @@ export function usageText(one: QuotaSnapshot): string {
 /** The usage as lines: the plan, each kind, the reset date. */
 export function quotaLines(quota: Quota): string[] {
   return [
-    `Plan: ${quota.plan ?? "not given by the server"}`,
+    `Plan: ${planName(quota.plan) ?? "not given by the server"}`,
     ...KINDS.map(([key, name]) => `${name}: ${usageText(quota[key])}`),
     `Resets: ${quota.resetDate ?? "not given by the server"}`,
   ];
 }
 
-/** The usage in one line, for `:Copilot usage`. */
-export function quotaLine(quota: Quota): string {
-  return `${quota.plan ?? "plan not given"}; ${KINDS.map(
-    ([key, name]) => `${name.toLowerCase()} ${usageText(quota[key])}`,
-  ).join("; ")}; resets ${quota.resetDate ?? "(not given)"}`;
+/** The names GitHub gives its plans, by `copilotPlan`, as VS Code's Copilot says them. */
+const PLAN_NAMES: Readonly<Record<string, string>> = {
+  free: "Copilot Free",
+  individual: "Copilot Pro",
+  individual_pro: "Copilot Pro+",
+  business: "Copilot Business",
+  enterprise: "Copilot Enterprise",
+  edu: "Copilot Pro (Education)",
+};
+
+/** A plan by its name (`Copilot Free`); one this does not know, as `Copilot <plan>`. */
+export function planName(plan: string | undefined): string | undefined {
+  if (plan === undefined) return undefined;
+  return PLAN_NAMES[plan] ?? `Copilot ${plan}`;
 }
 
 /**

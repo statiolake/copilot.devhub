@@ -1,16 +1,21 @@
 # copilot.devhub
 
 GitHub Copilot for DevHub's Editor: inline suggestions (ghost text) while
-you type in insert mode, turning it on and off, its usage, and the
-sign-in, from GitHub's own
+you type in insert mode, a dashboard from the status bar (turning it on
+and off, its usage, the account), and the sign-in, from GitHub's own
 [Copilot language server](https://www.npmjs.com/package/@github/copilot-language-server).
 The design is [`docs/design.md`](docs/design.md).
 
 ## What it needs
 
-- A DevHub with extension API 3 (`apiVersion: 3`; DevHub `62ad1939` or
-  later): another API refuses this release at install.
+- A DevHub with extension API 3 (`apiVersion: 3`) whose servers take a
+  `statusCommand` and whose `settings.set` takes a file: DevHub
+  `11f62acb` or later. An older DevHub refuses this release's manifest
+  at install.
 - A GitHub account with Copilot (Copilot Free included).
+- Since 0.4.0 it also asks for `workspaces`, which DevHub has you approve
+  at the update: a `ui` part may show its page (the dashboard) in a
+  Workspace only with it.
 
 ## When it runs
 
@@ -20,7 +25,7 @@ Editor's language item says it from the first file. Opening `:Copilot` and
 running a command start it too, as for every extension. A part that starts
 after the server has spoken (DevHub `7270b509` starts a `ui` part only when
 it is first used) asks the server how it stands (`checkStatus`), so the
-page and `:Copilot status` are right either way. Its page is an Editor page
+dashboard is right either way. Its page is an Editor page
 (`placement: "editor"`, a buffer `:Copilot` opens and `:q` closes), so it
 takes no `page` choice in `settings.toml`: DevHub refuses `page` for it.
 
@@ -32,12 +37,12 @@ takes no `page` choice in `settings.toml`: DevHub refuses `page` for it.
 | `<D-Right>` | accept its next word |
 | `<M-]>` `<D-]>` / `<M-[>` `<D-[>` | the next / previous suggestion (asks for one when none is shown) |
 | `<C-]>` | dismiss it (leaving insert mode or moving does too) |
-| `:Copilot` | Copilot's page: its state, on or off everywhere (`e`) and for the current file's language (`l`), its usage (`u` asks again), sign in (`s`), sign out (`S`) |
+| a click on `copilot` in the status bar, `:Copilot dashboard`, `:Copilot` | Copilot's dashboard (below) |
 | `:Copilot enable`, `:Copilot disable`, `:Copilot toggle` | turn Copilot on or off everywhere, for this run of DevHub (`:setglobal copilot.enabled …`) |
 | `:Copilot enable --language`, `disable --language`, `toggle --language` | the same for the current file's language only (`:setlanguage copilot.enabled …`) |
-| `:Copilot usage` | ask for the usage again and say it in one line |
+| `:Copilot enable --buffer`, `disable --buffer`, `toggle --buffer` | the same for the current file's buffer only (`:setbuffer copilot.enabled …`) |
 | `:Copilot signin` | sign in: the code is put on the clipboard; GitHub's page opens in DevHub's browser |
-| `:Copilot signout`, `:Copilot status` | what they say |
+| `:Copilot signout` | sign out |
 
 Each is also a palette entry, and a command a key can be bound to,
 `ext:statiolake/copilot.devhub:<id>`:
@@ -54,7 +59,8 @@ command = "ext:statiolake/copilot.devhub:toggle"
 setting, `copilot.enabled`, resolved for that file as any of DevHub's
 settings is: the buffer's own value (`:setbuffer copilot.enabled false`),
 else its language's (`[language.markdown.copilot] enabled = false`, or
-`:setlanguage` / `:Copilot disable --language` for this run), else the
+`:setlanguage` / `:Copilot disable --language` for this run; a buffer's,
+`:Copilot disable --buffer`), else the
 global one (`[copilot] enabled`, or `:setglobal` / `:Copilot disable`),
 else on. A language's value goes before the global one, as VS Code's
 `"[markdown]"` overrides did: `:Copilot disable` leaves a language you
@@ -66,20 +72,39 @@ says the value for the current file and its source. The commands' values
 are for this run, gone when DevHub quits; `--persist` on `:setglobal` or
 `:setlanguage` writes `editor-settings.toml`.
 
-**The language item** in the Editor's status bar says, for a file
-Copilot is off for, `オフ` (DevHub's word, with where in its tooltip);
-otherwise exactly one of, in this order: signed out (`You are not signed
-into GitHub.`, in the error colour: no suggestion is asked for); the
-server's warning; `working` (a suggestion is being made); the server's
-word for a file it ignores; `ready`. Its tooltip says the usage.
+**The language item** in the Editor's status bar says `copilot:` and a
+word: for a file Copilot is off for, `オフ` (DevHub's word, with where in
+its tooltip); otherwise exactly one of, in this order: `signed out` (in
+the error colour: no suggestion is asked for); `warning`; `quota reached`
+(the code completions quota is used up); `working` (a suggestion is being
+made); `inactive` (the server ignores the file); `ready`. Its tooltip
+says the server's sentence and the usage. A click on it opens the
+dashboard.
+
+**The dashboard** is what the VS Code-era status bar dashboard was, as a
+DevHub page beside the file (every action on a key, `<Tab>` between its
+parts):
+
+- the state, the account and plan; sign in (`s`) or out (`S`), and the
+  server's own command for its state (`r`); a sign-in under way with its
+  code (`y` copies it, `o` opens GitHub's page, `c` forgets it);
+- **Suggestions**: on or off everywhere, for the file's language and for
+  its buffer, each with where its value comes from; `<CR>` or `<Space>`
+  turns a row over, `x` drops the language's or the buffer's value so the
+  one under it shows through. For this run, as the commands;
+- **Usage**: the plan, a bar for each of code completions, chat messages
+  and premium requests with the share used (how many are left, on a plan
+  billed by tokens), and the reset date; `u` asks again;
+- the last error, and `:lsp trace copilot` for the server's messages.
 
 **The usage** is what Copilot's server answers for your account: the plan,
 for code completions, chat messages and premium requests the share used
 (or unlimited; on a plan billed by tokens, also how many are left), and
 the reset date; what the server does not give is said as not given. It is
 asked when Copilot's state changes while signed in (a sign-in, a warning),
-when the page opens, and on `:Copilot usage` or `u`; signed out there is
-none. It is shown in the language item's tooltip and on the page.
+when the server says it changed, when the dashboard opens, and on `u`;
+signed out there is none. It is shown in the language item's tooltip and
+on the dashboard.
 
 The keys are DevHub's (its Editor draws the ghost text for any language
 server that offers it).
@@ -89,7 +114,7 @@ server that offers it).
 ```toml
 # settings.toml
 [extensions."statiolake/copilot.devhub"]
-version = "v0.3.0"   # a release tag; required
+version = "v0.4.0"   # a release tag; required
 ```
 
 Its own settings are DevHub's settings tree's, under `[copilot]` in your

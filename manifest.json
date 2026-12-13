@@ -1,7 +1,7 @@
 {
   "name": "copilot",
   "title": "GitHub Copilot",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "apiVersion": 3,
   "editor": true,
   "activation": ["startup"],
@@ -9,11 +9,10 @@
     "ex": "Copilot",
     "part": "ui",
     "palette": [
-      { "id": "status", "title": "Copilot: Status" },
+      { "id": "dashboard", "title": "Copilot: Dashboard" },
       { "id": "enable", "title": "Copilot: Turn On" },
       { "id": "disable", "title": "Copilot: Turn Off" },
       { "id": "toggle", "title": "Copilot: Turn On or Off" },
-      { "id": "usage", "title": "Copilot: Usage" },
       { "id": "signin", "title": "Copilot: Sign In" },
       { "id": "signout", "title": "Copilot: Sign Out" }
     ]
@@ -32,7 +31,8 @@
         "ui.notify",
         "ui.ask",
         "clipboard.write",
-        "languages"
+        "languages",
+        "workspaces"
       ],
       "servers": [
         {
@@ -51,7 +51,8 @@
             }
           },
           "settings": { "http": { "proxyStrictSSL": true } },
-          "enabledBy": "enabled"
+          "enabledBy": "enabled",
+          "statusCommand": "dashboard"
         }
       ]
     }
@@ -62,7 +63,7 @@
       "scope": "person",
       "scopes": ["global", "language", "buffer"],
       "default": true,
-      "description": "Whether Copilot serves a file: off, DevHub gives its server nothing of it. Set everywhere, for a language ([language.markdown.copilot] enabled = false) or for a buffer (:setbuffer copilot.enabled false); :Copilot enable, disable and toggle set it for this run"
+      "description": "Whether Copilot serves a file: off, DevHub gives its server nothing of it. Set everywhere, for a language ([language.markdown.copilot] enabled = false) or for a buffer (:setbuffer copilot.enabled false); :Copilot enable, disable and toggle (--language, --buffer) and the dashboard set it for this run"
     },
     "proxy": {
       "type": "string",

@@ -73,20 +73,28 @@ its gate (`"enabledBy": "enabled"`). So:
   the server for a file it is off for, ghost text included. The language
   item says `copilot: オフ` for such a file, with where it is set off.
 - **`:Copilot enable|disable|toggle`** (palette entries too, so a key can
-  be bound to `ext:statiolake/copilot.devhub:<id>`) are thin wrappers over
-  DevHub's settings (`ctx.settings.set`): everywhere, `:setglobal
-  copilot.enabled`; with `--language`, the current file's language,
-  `:setlanguage copilot.enabled`; `toggle` turns over the value in effect
-  there. These are the VS Code-era DevHub dashboard's two switches,
-  everywhere and for the active language. They are for this run, as
-  `:setglobal`'s are; `--persist` on DevHub's own commands writes the
-  file. `:Copilot disable` says when the current file's language keeps a
-  value of its own.
+  be bound to `ext:statiolake/copilot.devhub:<id>`) and the dashboard's
+  switches are one mechanism (`Copilot.setEnabled`, `dropEnabled`), thin
+  over DevHub's settings (`ctx.settings.set`): everywhere, `:setglobal
+  copilot.enabled`; with `--language`, the file's language,
+  `:setlanguage copilot.enabled`; with `--buffer`, the file's buffer,
+  `:setbuffer copilot.enabled` (`settings.set` at a file, DevHub
+  `copilot-status-api`); `toggle` turns over the value in effect there.
+  These are the VS Code-era DevHub dashboard's switches, everywhere and
+  for the active language, and the buffer's DevHub adds. They are for
+  this run, as `:setglobal`'s are; `--persist` on DevHub's own commands
+  writes the file (the API offers a part no persisting, so the dashboard
+  says so rather than offer it). `:Copilot disable` says when the file's
+  language keeps a value of its own.
+- **The file** is the last one an Editor showed (`onDidChangeActive`; a
+  window with no file, such as the dashboard's own, leaves it be), so the
+  dashboard beside a file is about that file.
 - **The part holds no switch**: no run-time store of its own, no
-  `serving: false` for off. It reads the value for the current file from
-  `ui.active()`'s settings (with its source) to show it on its page and in
-  `:Copilot status`, and the global and language values from
-  `ctx.settings.get`. `serving: false` stays for what is server-wide:
+  `serving: false` for off. It reads the buffer's own value and where the
+  value in effect comes from from `ui.active()`'s settings, and the global
+  and language values from `ctx.settings.get`. DevHub says a buffer's
+  value again only while its window is current, so the part takes the one
+  it set itself as set. `serving: false` stays for what is server-wide:
   signed out.
 
 Snooze (the VS Code dashboard's "Snooze 5 min") is not built: it is a
@@ -105,19 +113,45 @@ in this order:
 
 | When | The item | The server |
 | --- | --- | --- |
-| `Error` ("not authorized and authenticated") | `copilot: You are not signed into GitHub.`, error colour | withheld: DevHub asks nothing, rather than fail at each key |
-| `Warning` | the message, warning colour | asked |
+| `Error` ("not authorized and authenticated") | `copilot: signed out`, error colour | withheld: DevHub asks nothing, rather than fail at each key |
+| `Warning` | `copilot: warning`, warning colour | asked |
+| the completions quota used up, no overage | `copilot: quota reached`, warning colour | asked |
 | `busy` (`Normal` or `Inactive`) | `copilot: working` | asked |
-| `Inactive` | the message | asked |
+| `Inactive` | `copilot: inactive` | asked |
 | `Normal` | `copilot: ready` | asked |
 
 The server says `busy` while a completion is in flight (its
 `trackCompletionJob`: true when the first starts, false when the last
-ends), so `working` is the ghost text being made. The tooltip (`detail`)
-says what the text does not: how to sign in, and the usage. Off for a
-file is DevHub's word, not this rule's (above). The status's
-own `command` (a sign in, a quota page), when it has one, is a button on
-the page.
+ends), so `working` is the ghost text being made. The bar holds a word,
+no sentence: the tooltip (`detail`) says the server's sentence, how to
+sign in, the usage, and that a click opens the dashboard. Off for a file
+is DevHub's word, not this rule's (above). The status's own `command` (a
+sign in, a quota page), when it has one, is a button on the dashboard.
+
+## The dashboard
+
+The VS Code-era status bar dashboard, as DevHub draws pages
+(`src/ui/page.ts`; DevHub's own page nodes, so it wears DevHub's theme and
+keys, and nothing is drawn in a frame of its own). The manifest's server
+declares `"statusCommand": "dashboard"`, so a click on Copilot's word in
+the Editor's language item runs `:Copilot dashboard`, which shows the page
+in the Workspace of the file an Editor last showed (`pages.show`, which a
+`ui` part may do only with `workspaces`). `:Copilot` alone opens it too.
+What it shows, top to bottom:
+
+- the state in a few words in its tone (as the item's rule), the account
+  (`checkStatus`'s `user`, asked once signed in) and plan; sign in or
+  out; the status's own command; a sign-in under way with its code;
+- **Suggestions**: a list of the three scopes of `enabled`, each with its
+  value and where it comes from; `<CR>` or `<Space>` turns a row over,
+  `x` drops a language's or a buffer's value;
+- **Usage**: the plan and reset date, a bar per limited kind (`u` asks
+  again; asked when the dashboard opens or is shown, and on
+  `copilot/quotaChange`);
+- the last failure or warning (a command's, the usage's, the server's
+  warning) and `:lsp trace copilot`, where the server's messages are.
+
+Snooze is not built (above).
 
 ## The server's messages
 
@@ -184,13 +218,14 @@ with, so it is left as it is.
 unlimited, overagePermitted }` (and, billed by tokens, `entitlement` and
 `quotaRemaining`), `resetDate` and `copilotPlan`; signed out it fails
 ("Not signed in"). It is asked when the server's word changes while signed
-in (its `kind` or `message`, not each `busy`), when the page opens, and
-on `:Copilot usage` or the page's `u`; an older answer than the last asked
+in (its `kind` or `message`, not each `busy`), when the server says it
+changed (`copilot/quotaChange`), when the dashboard opens or is shown, and
+on its `u`; an older answer than the last asked
 is not taken. Read strictly (`src/ui/quota.ts`): a snapshot without its
 three fields is refused, logged and shown as why the usage is not known;
 a plan or reset date the server leaves out is said as not given. Shown in
-the language item's tooltip, on the page (a bar per limited kind) and in
-one line by `:Copilot usage`.
+the language item's tooltip and on the dashboard (a bar per limited
+kind).
 
 ## Sign-in
 
@@ -210,9 +245,9 @@ one line by `:Copilot usage`.
    keys meanwhile). A failure is said.
 4. The new state comes as a status.
 
-`:Copilot signout` is `signOut`. `:Copilot status` says the status and
-the switch in one line. `:Copilot` alone opens the page (a `page` buffer in the Editor: it is
-about DevHub as a whole).
+`:Copilot signout` is `signOut`. `:Copilot dashboard` (or `:Copilot`
+alone, or a click on the status bar's word) opens the dashboard (a `page`
+buffer in the Editor: it is about DevHub as a whole).
 
 The server starts with the first document an Editor opens. Before that,
 a sign-in is refused by DevHub, in its words ("copilot is not running: it

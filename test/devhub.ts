@@ -8,9 +8,10 @@
  * opens the page in the Workspace's browser) and hands the part
  * `languages` over that process. `FakeSettings` is DevHub's settings
  * layers for the extension's settings, resolved as DevHub's one resolver
- * does (a language's value, this run's over the file's, before the global
- * one); the stand-in gives the server a file only while the server's
- * `enabledBy` setting is true for its language, as DevHub's client does.
+ * does (a buffer's own value, then a language's, this run's over the
+ * file's, before the global one); the stand-in gives the server a file
+ * only while the server's `enabledBy` setting is true for it, as DevHub's
+ * client does.
  * A notification of the server's that nothing hears (DevHub's client, the
  * part's `onNotification`) and the part did not declare it ignores
  * (`ignoreNotifications`) is an anomaly, as in DevHub's LSP trace
@@ -65,6 +66,8 @@ export class FakeSettings {
     global: {},
     languages: {},
   };
+  /** Each file's buffer's own values (`:setbuffer`, `settings.set` at a file). */
+  readonly buffers: { [file: string]: Values } = {};
   readonly #listeners = new Set<() => void>();
 
   /** As `ctx.settings.get`: a language's value when it holds one, else the global one; this run's over the file's. */
@@ -82,16 +85,30 @@ export class FakeSettings {
       declared.default) as T;
   }
 
-  /** As `ctx.settings.set`: this run's value, global or a language's. */
+  /** What DevHub resolves for a file's buffer: its own value, else `get`'s for its language. */
+  resolve<T extends Json>(name: string, file: string, languageId: string): T {
+    return (this.buffers[file]?.[name] ?? this.get(name, { languageId })) as T;
+  }
+
+  /** As `ctx.settings.set`: this run's value, global, a language's or a file's buffer's. */
   set(
     name: string,
     value: boolean | number | string | undefined,
-    at?: { readonly languageId: string },
+    at?: { readonly languageId: string } | { readonly file: string },
   ): Promise<void> {
+    const declared = MANIFEST.settings[name];
+    if (declared === undefined)
+      return Promise.reject(new Error(`no setting ${name}`));
+    const scope =
+      at === undefined ? "global" : "file" in at ? "buffer" : "language";
+    if (!(declared.scopes ?? ["global"]).includes(scope))
+      return Promise.reject(new Error(`${name} has no ${scope} value`));
     const values =
       at === undefined
         ? this.run.global
-        : (this.run.languages[at.languageId] ??= {});
+        : "file" in at
+          ? (this.buffers[at.file] ??= {})
+          : (this.run.languages[at.languageId] ??= {});
     if (value === undefined) delete values[name];
     else values[name] = value;
     this.changed();
@@ -272,7 +289,10 @@ export class DevHubStandIn {
   async typed(uri: string, languageId = "python"): Promise<Json | undefined> {
     if (this.statuses.at(-1)?.serving === false) return undefined;
     const gate = MANIFEST.parts.ui.servers[0]!.enabledBy;
-    if (gate !== undefined && this.settings.get(gate, { languageId }) !== true)
+    if (
+      gate !== undefined &&
+      this.settings.resolve(gate, new URL(uri).pathname, languageId) !== true
+    )
       return undefined;
     return this.request("textDocument/inlineCompletion", {
       textDocument: { uri, version: 1 },
