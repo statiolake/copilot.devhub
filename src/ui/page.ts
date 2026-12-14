@@ -1,6 +1,6 @@
 /**
- * Copilot's dashboard: its page, a `page` buffer in the Editor that opens
- * it (it is about DevHub as a whole: the master's decision 4), drawn by
+ * Copilot's dashboard: its page, a pane of its own in the Workspace that
+ * opens it (it is about DevHub as a whole: the master's decision 4), drawn by
  * DevHub from the regions below, so it wears DevHub's theme. It is what
  * the VS Code era's status bar dashboard was, and it opens the same way:
  * a click on Copilot's word in the Editor's status bar (the manifest's

@@ -14,7 +14,7 @@
  *   `dropEnabled`), everywhere, for the file's language (`--language`) or
  *   for its buffer (`--buffer`), as `:setglobal`, `:setlanguage` and
  *   `:setbuffer` do. The file is the last one an Editor showed: the
- *   dashboard, a window of its own, is about the file beside it.
+ *   dashboard, a pane of its own, is about the file beside it.
  * - **Status.** The server's `didChangeStatus` and the usage become the
  *   language item's word by one rule (`itemStatus`,
  *   `status.ts`), set again whenever any of them changes, and the
