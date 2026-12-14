@@ -11,7 +11,7 @@
     "server": "scripts/fetch-server.sh"
   },
   "devDependencies": {
-    "@devhub/api": "github:statiolake/devhub#11f62acb1465f2f0d03990387bc9e4a904b1f3e0&path:/packages/extension-api",
+    "@devhub/api": "github:statiolake/devhub#adef77ea7aa0140f36dd87ec4e0f2f78bff30b19&path:/packages/extension-api",
     "@types/node": "^22.20.7",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",

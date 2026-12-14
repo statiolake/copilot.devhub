@@ -581,6 +581,7 @@ describe("Copilot against a fake of its server", () => {
     type Run = (args: readonly string[]) => unknown;
     const commands = new Map<string, Run>();
     const completions = new Map<string, (before: readonly string[]) => unknown>();
+    const titles = new Map<string, string>();
     const notified: string[] = [];
     const shown: string[] = [];
     const none: Disposable = { dispose: () => undefined };
@@ -611,10 +612,15 @@ describe("Copilot against a fake of its server", () => {
         register: (
           id: string,
           run: Run,
-          complete?: (before: readonly string[]) => unknown,
+          options?: {
+            title?: string;
+            complete?: (before: readonly string[]) => unknown;
+          },
         ) => {
           commands.set(id, run);
-          if (complete !== undefined) completions.set(id, complete);
+          if (options?.title !== undefined) titles.set(id, options.title);
+          if (options?.complete !== undefined)
+            completions.set(id, options.complete);
           return none;
         },
       },
@@ -637,6 +643,9 @@ describe("Copilot against a fake of its server", () => {
     expect(manifest.command.palette.map((one) => one.id).sort()).toEqual(
       [...commands.keys()].sort(),
     );
+    // Each says itself in one line (the command line's completion, --help).
+    expect([...titles.keys()].sort()).toEqual([...commands.keys()].sort());
+    for (const title of titles.values()) expect(title).toMatch(/^\S.*\S$/u);
     // A click on the server's word in the status bar runs the dashboard.
     expect(manifest.parts.ui.servers[0]!.statusCommand).toBe("dashboard");
 
@@ -704,7 +713,6 @@ describe("Copilot against a fake of its server", () => {
     let act: ((name: string, item: { row?: string }) => void) | undefined;
     const none: Disposable = { dispose: () => undefined };
     const page = {
-      placement: "editor",
       render: (nodes: readonly PageNode[]) => rendered.push([...nodes]),
       onAction: (fn: typeof act) => {
         act = fn;

@@ -246,8 +246,9 @@ kind).
 4. The new state comes as a status.
 
 `:Copilot signout` is `signOut`. `:Copilot dashboard` (or `:Copilot`
-alone, or a click on the status bar's word) opens the dashboard (a `page`
-buffer in the Editor: it is about DevHub as a whole).
+alone, or a click on the status bar's word) opens the dashboard (the
+extension's page, a pane of its own in the Workspace: it is about DevHub
+as a whole).
 
 The server starts with the first document an Editor opens. Before that,
 a sign-in is refused by DevHub, in its words ("copilot is not running: it

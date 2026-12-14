@@ -8,10 +8,10 @@ The design is [`docs/design.md`](docs/design.md).
 
 ## What it needs
 
-- A DevHub with extension API 3 (`apiVersion: 3`) whose servers take a
-  `statusCommand` and whose `settings.set` takes a file: DevHub
-  `11f62acb` or later. An older DevHub refuses this release's manifest
-  at install.
+- A DevHub with extension API 4 (`apiVersion: 4`), where a page is a pane
+  of its own: DevHub `adef77ea` or later. An older DevHub refuses this
+  release's manifest at install, and a DevHub with API 4 refuses the
+  releases before 0.5.0 (0.4.0 is the last for API 3).
 - A GitHub account with Copilot (Copilot Free included).
 - Since 0.4.0 it also asks for `workspaces`, which DevHub has you approve
   at the update: a `ui` part may show its page (the dashboard) in a
@@ -25,9 +25,13 @@ Editor's language item says it from the first file. Opening `:Copilot` and
 running a command start it too, as for every extension. A part that starts
 after the server has spoken (DevHub `7270b509` starts a `ui` part only when
 it is first used) asks the server how it stands (`checkStatus`), so the
-dashboard is right either way. Its page is an Editor page
-(`placement: "editor"`, a buffer `:Copilot` opens and `:q` closes), so it
-takes no `page` choice in `settings.toml`: DevHub refuses `page` for it.
+dashboard is right either way. Its page, the dashboard, is a pane of its
+own (since 0.5.0; it was a split of the Editor): `:Copilot`, `:Copilot
+dashboard`, a click on the status bar's word or
+`show_page:statiolake/copilot.devhub` opens it right of the focused pane,
+or shows the pane it already has, and it is moved, resized, zoomed and
+closed as any pane (the Editor's `:q` no longer closes it). Closing it
+does not stop Copilot. `settings.toml` takes no `page` line for it.
 
 ## Using it
 
@@ -82,8 +86,8 @@ says the server's sentence and the usage. A click on it opens the
 dashboard.
 
 **The dashboard** is what the VS Code-era status bar dashboard was, as a
-DevHub page beside the file (every action on a key, `<Tab>` between its
-parts):
+DevHub page in a pane beside the one you were in (every action on a key,
+`<Tab>` between its parts):
 
 - the state, the account and plan; sign in (`s`) or out (`S`), and the
   server's own command for its state (`r`); a sign-in under way with its

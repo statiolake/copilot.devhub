@@ -5,8 +5,8 @@
  * has it ask the server instead (`Copilot.probe`). Whether a file is
  * served is DevHub's, by the setting `enabled` (the manifest's
  * `enabledBy`). One `Copilot` for all of DevHub (its server is DevHub's, on this Mac), the
- * `:Copilot` commands and palette entries, and a dashboard per Editor
- * that opens it.
+ * `:Copilot` commands and palette entries, and a dashboard per
+ * Workspace that opens it, a pane of its own (DevHub's API 4).
  */
 import type { ExtensionContext, PartModule } from "@devhub/api";
 import { Copilot, type Scope } from "./copilot.js";
@@ -52,16 +52,30 @@ const part: PartModule = {
         throw failure;
       }
     };
-    const command = (id: string, run: () => void | Promise<void>): void => {
-      ctx.commands.register(id, (args) => {
-        if (args.length > 0)
-          throw new Error(`:Copilot ${id} takes no words, not ${args.join(" ")}`);
-        return kept(run);
-      });
+    const command = (
+      id: string,
+      title: string,
+      run: () => void | Promise<void>,
+    ): void => {
+      ctx.commands.register(
+        id,
+        (args) => {
+          if (args.length > 0)
+            throw new Error(
+              `:Copilot ${id} takes no words, not ${args.join(" ")}`,
+            );
+          return kept(run);
+        },
+        { title },
+      );
     };
     // The switches: everywhere, or `--language` / `--buffer` for the
     // file an Editor last showed.
-    const switched = (id: string, to: boolean | "toggle"): void => {
+    const switched = (
+      id: string,
+      title: string,
+      to: boolean | "toggle",
+    ): void => {
       ctx.commands.register(
         id,
         (args) => {
@@ -72,12 +86,17 @@ const part: PartModule = {
             );
           return kept(() => copilot.setEnabled(to, scope ?? "everywhere"));
         },
-        (before) => (before.length === 0 ? Object.keys(SCOPES) : []),
+        {
+          title,
+          complete: (before) =>
+            before.length === 0 ? Object.keys(SCOPES) : [],
+        },
       );
     };
-    // The dashboard, where the last file an Editor showed is (the click
-    // on the status bar's word comes from that Editor).
-    command("dashboard", async () => {
+    // The dashboard, in the Workspace of the last file an Editor showed
+    // (the click on the status bar's word comes from that Editor): its
+    // pane there, else a new one right of the focused pane.
+    command("dashboard", "Show Copilot's dashboard", async () => {
       const workspace =
         copilot.workspace ?? (await ctx.ui.active())?.workspace.id;
       if (workspace === undefined)
@@ -86,11 +105,23 @@ const part: PartModule = {
         );
       await ctx.pages.show(workspace);
     });
-    command("signin", () => copilot.signIn());
-    command("signout", () => copilot.signOut());
-    switched("enable", true);
-    switched("disable", false);
-    switched("toggle", "toggle");
+    command("signin", "Sign in to GitHub Copilot", () => copilot.signIn());
+    command("signout", "Sign out of GitHub Copilot", () => copilot.signOut());
+    switched(
+      "enable",
+      "Turn Copilot on (--language, --buffer: for this file's only)",
+      true,
+    );
+    switched(
+      "disable",
+      "Turn Copilot off (--language, --buffer: for this file's only)",
+      false,
+    );
+    switched(
+      "toggle",
+      "Turn Copilot on or off (--language, --buffer: for this file's only)",
+      "toggle",
+    );
 
     ctx.pages.onOpen((page) => {
       const shown = new CopilotPage(page, copilot, say);
