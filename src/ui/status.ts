@@ -9,8 +9,8 @@
  *   refused, said in the part's log by its caller, never guessed at.
  * - **The language item** (`languages.setStatus`, `itemStatus`): a word
  *   or two and a tone, by one rule; the sentence and the usage are its
- *   tooltip's. A click on it opens the dashboard (the manifest's
- *   `statusCommand`). On and off is not the part's word: it is the
+ *   tooltip's. A click on it opens the dashboard in a card (the
+ *   manifest's `statusPage`). On and off is not the part's word: it is the
  *   setting `enabled`, per file, and DevHub says it itself
  *   (`copilot: オフ`, with where it is set off) for a file it is off for.
  */

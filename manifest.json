@@ -1,7 +1,7 @@
 {
   "name": "copilot",
   "title": "GitHub Copilot",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "apiVersion": 4,
   "editor": true,
   "activation": ["startup"],
@@ -51,7 +51,7 @@
           },
           "settings": { "http": { "proxyStrictSSL": true } },
           "enabledBy": "enabled",
-          "statusCommand": "dashboard"
+          "statusPage": true
         }
       ]
     }

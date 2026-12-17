@@ -27,11 +27,12 @@ after the server has spoken (DevHub `7270b509` starts a `ui` part only when
 it is first used) asks the server how it stands (`checkStatus`), so the
 dashboard is right either way. Its page, the dashboard, is a pane of its
 own (since 0.5.0; it was a split of the Editor): `:Copilot`, `:Copilot
-dashboard`, a click on the status bar's word or
-`show_page:statiolake/copilot.devhub` opens it right of the focused pane,
-or shows the pane it already has, and it is moved, resized, zoomed and
-closed as any pane (the Editor's `:q` no longer closes it). Closing it
-does not stop Copilot. `settings.toml` takes no `page` line for it.
+dashboard` or `show_page:statiolake/copilot.devhub` opens it right of the
+focused pane, or shows the pane it already has, and it is moved, resized,
+zoomed and closed as any pane (the Editor's `:q` no longer closes it). A
+click on the status bar's word (since 0.6.0) opens the same page in a card
+over the word instead, drawn afresh each time and closed as the card is.
+Closing it does not stop Copilot. `settings.toml` takes no `page` line for it.
 
 ## Using it
 
@@ -41,7 +42,8 @@ does not stop Copilot. `settings.toml` takes no `page` line for it.
 | `<D-Right>` | accept its next word |
 | `<M-]>` `<D-]>` / `<M-[>` `<D-[>` | the next / previous suggestion (asks for one when none is shown) |
 | `<C-]>` | dismiss it (leaving insert mode or moving does too) |
-| a click on `copilot` in the status bar, `:Copilot dashboard`, `:Copilot` | Copilot's dashboard (below) |
+| a click on `copilot` in the status bar | Copilot's dashboard (below), in a card over the word |
+| `:Copilot dashboard`, `:Copilot` | Copilot's dashboard (below), as a pane |
 | `:Copilot enable`, `:Copilot disable`, `:Copilot toggle` | turn Copilot on or off everywhere, for this run of DevHub (`:setglobal copilot.enabled …`) |
 | `:Copilot enable --language`, `disable --language`, `toggle --language` | the same for the current file's language only (`:setlanguage copilot.enabled …`) |
 | `:Copilot enable --buffer`, `disable --buffer`, `toggle --buffer` | the same for the current file's buffer only (`:setbuffer copilot.enabled …`) |
@@ -83,10 +85,10 @@ the error colour: no suggestion is asked for); `warning`; `quota reached`
 (the code completions quota is used up); `working` (a suggestion is being
 made); `inactive` (the server ignores the file); `ready`. Its tooltip
 says the server's sentence and the usage. A click on it opens the
-dashboard.
+dashboard in a card.
 
 **The dashboard** is what the VS Code-era status bar dashboard was, as a
-DevHub page in a pane beside the one you were in (every action on a key,
+DevHub page, in a card over the status bar's word or in a pane beside the one you were in (every action on a key,
 `<Tab>` between its parts):
 
 - the state, the account and plan; sign in (`s`) or out (`S`), and the

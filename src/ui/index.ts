@@ -94,7 +94,7 @@ const part: PartModule = {
       );
     };
     // The dashboard, in the Workspace of the last file an Editor showed
-    // (the click on the status bar's word comes from that Editor): its
+    // (the status bar's word opens a card instead, `statusPage`): its
     // pane there, else a new one right of the focused pane.
     command("dashboard", "Show Copilot's dashboard", async () => {
       const workspace =

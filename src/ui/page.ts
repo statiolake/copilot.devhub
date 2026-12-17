@@ -4,8 +4,8 @@
  * DevHub from the regions below, so it wears DevHub's theme. It is what
  * the VS Code era's status bar dashboard was, and it opens the same way:
  * a click on Copilot's word in the Editor's status bar (the manifest's
- * `statusCommand`), `:Copilot dashboard` (or `:Copilot` alone), or a key
- * bound to `ext:statiolake/copilot.devhub:dashboard`. Every action is on a
+ * `statusPage`: the same page, in a card over the word), `:Copilot
+ * dashboard` (or `:Copilot` alone), or a key bound to `ext:statiolake/copilot.devhub:dashboard`. Every action is on a
  * key; `<Tab>` moves between the regions.
  *
  * - **State and account**: the server's state in its tone (not running,
