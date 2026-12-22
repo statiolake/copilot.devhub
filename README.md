@@ -9,7 +9,8 @@ The design is [`docs/design.md`](docs/design.md).
 ## What it needs
 
 - A DevHub with extension API 4 (`apiVersion: 4`), where a page is a pane
-  of its own: DevHub `adef77ea` or later. An older DevHub refuses this
+  of its own: DevHub `adef77ea` or later (what is on `main` since v0.6.0:
+  `726ba606` or later, for the `state` and `title` of an `empty`). An older DevHub refuses this
   release's manifest at install, and a DevHub with API 4 refuses the
   releases before 0.5.0 (0.4.0 is the last for API 3).
 - A GitHub account with Copilot (Copilot Free included).
@@ -80,10 +81,10 @@ are for this run, gone when DevHub quits; `--persist` on `:setglobal` or
 
 **The language item** in the Editor's status bar says `copilot:` and a
 word: for a file Copilot is off for, `オフ` (DevHub's word, with where in
-its tooltip); otherwise exactly one of, in this order: `signed out` (in
-the error colour: no suggestion is asked for); `warning`; `quota reached`
-(the code completions quota is used up); `working` (a suggestion is being
-made); `inactive` (the server ignores the file); `ready`. Its tooltip
+its tooltip); otherwise exactly one of, in this order: `未サインイン` (in
+the error colour: no suggestion is asked for); `警告`; `上限に到達`
+(the code completions quota is used up); `処理中` (a suggestion is being
+made); `対象外` (the server ignores the file); `準備完了`. Its tooltip
 says the server's sentence and the usage. A click on it opens the
 dashboard in a card.
 
@@ -100,15 +101,15 @@ DevHub page, in a card over the status bar's word or in a pane beside the one yo
   one under it shows through. For this run, as the commands;
 - **Usage**: the plan, a bar for each of code completions, chat messages
   and premium requests with the share used (how many are left, on a plan
-  billed by tokens), and the reset date; `u` asks again;
-- the last error, and `:lsp trace copilot` for the server's messages.
+  billed by tokens), and the reset date; `R` reads it again, what was known standing meanwhile;
+- the last error, once there was one, and `:lsp trace copilot` for the server's messages.
 
 **The usage** is what Copilot's server answers for your account: the plan,
 for code completions, chat messages and premium requests the share used
 (or unlimited; on a plan billed by tokens, also how many are left), and
 the reset date; what the server does not give is said as not given. It is
 asked when Copilot's state changes while signed in (a sign-in, a warning),
-when the server says it changed, when the dashboard opens, and on `u`;
+when the server says it changed, when the dashboard opens, and on `R`;
 signed out there is none. It is shown in the language item's tooltip and
 on the dashboard.
 

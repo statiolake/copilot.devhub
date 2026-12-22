@@ -56,10 +56,11 @@ import type {
   Languages,
   Log,
 } from "@devhub/api";
-import { readQuota, type Usage } from "./quota.js";
+import { knownQuota, readQuota, type Usage } from "./quota.js";
 import {
   itemStatus,
   objectOf,
+  onOff,
   readCommand,
   readStatus,
   said,
@@ -124,6 +125,9 @@ export interface DeviceFlow {
 /** A scope of the setting `enabled` the switches set. */
 export type Scope = "everywhere" | "language" | "buffer";
 
+/** What the server is asked to do, one of each at a time. */
+export type Doing = "signIn" | "signOut" | "command";
+
 /** What the dashboard draws. */
 export interface CopilotState {
   /** The server has spoken since this part started: it is running. */
@@ -135,11 +139,15 @@ export interface CopilotState {
   /** Whether Copilot is on, at each scope. */
   readonly scopes: Scopes;
   readonly usage: Usage;
+  /** What was pressed and is not answered yet: its button says so. */
+  readonly doing: ReadonlySet<Doing>;
   /** The last failure or warning, with when. */
   readonly lastError: { readonly text: string; readonly at: Date } | undefined;
 }
 
-const onOff = (on: boolean): string => (on ? "on" : "off");
+/** A switch for a file's language or buffer, with no file. */
+export const NO_FILE =
+  "エディタでまだファイルを開いていません。ファイルを開いてから、もう一度試してください。";
 
 function failureText(failure: unknown): string {
   return failure instanceof Error ? failure.message : String(failure);
@@ -152,6 +160,7 @@ export class Copilot {
   #running = false;
   #status: CopilotStatus | undefined;
   #signIn: DeviceFlow | undefined;
+  readonly #doing = new Set<Doing>();
   #active: ActiveEditor | undefined;
   /** The last file an Editor showed: what the scopes are about. */
   #file: ActiveEditor | undefined;
@@ -216,6 +225,7 @@ export class Copilot {
       running: this.#running,
       status: this.#status,
       signIn: this.#signIn,
+      doing: new Set(this.#doing),
       account: this.#account,
       scopes: this.scopes,
       usage: this.#usage,
@@ -288,9 +298,9 @@ export class Copilot {
           : this.#deps.setting<boolean>("enabled", { languageId: language });
       this.#deps.notify(
         "info",
-        `Copilot: ${onOff(on)} everywhere, for this run${
+        `Copilot をすべてのファイルで${onOff(on)}にしました（DevHub を終了するまで）。${
           language !== undefined && own !== on
-            ? ` (${language} has its own value: ${onOff(own)}; :Copilot ${on ? "enable" : "disable"} --language)`
+            ? `${language} には独自の設定があり、${onOff(own)}のままです。`
             : ""
         }`,
       );
@@ -298,17 +308,15 @@ export class Copilot {
     }
     const { language, buffer } = scopes;
     if (language === undefined || buffer === undefined)
-      throw new Error(
-        `no Editor has shown a file yet: --${where} is that file's ${where}`,
-      );
+      throw new Error(NO_FILE);
     if (where === "language") {
       const on = to === "toggle" ? !language.on : to;
       await this.#deps.setSetting("enabled", on, { languageId: language.id });
       this.#deps.notify(
         "info",
-        `Copilot: ${onOff(on)} for ${language.id}, for this run${
+        `Copilot を ${language.id} で${onOff(on)}にしました（DevHub を終了するまで）。${
           buffer.own && buffer.on !== on
-            ? ` (this buffer has its own value: ${onOff(buffer.on)})`
+            ? `このバッファには独自の設定があり、${onOff(buffer.on)}のままです。`
             : ""
         }`,
       );
@@ -319,7 +327,7 @@ export class Copilot {
     this.#ownValue(on);
     this.#deps.notify(
       "info",
-      `Copilot: ${onOff(on)} for this buffer (${basename(buffer.file)})`,
+      `Copilot をこのバッファ（${basename(buffer.file)}）で${onOff(on)}にしました。`,
     );
   }
 
@@ -331,16 +339,14 @@ export class Copilot {
   async dropEnabled(where: "language" | "buffer"): Promise<void> {
     const { language, buffer } = this.scopes;
     if (language === undefined || buffer === undefined)
-      throw new Error(
-        `no Editor has shown a file yet: --${where} is that file's ${where}`,
-      );
+      throw new Error(NO_FILE);
     if (where === "language") {
       await this.#deps.setSetting("enabled", undefined, {
         languageId: language.id,
       });
       this.#deps.notify(
         "info",
-        `Copilot: ${language.id} as everywhere, for this run (a value in editor-settings.toml stands)`,
+        `Copilot: ${language.id} の設定を外しました。editor-settings.toml に書いた値は残ります。`,
       );
       return;
     }
@@ -348,7 +354,7 @@ export class Copilot {
     this.#ownValue(undefined);
     this.#deps.notify(
       "info",
-      `Copilot: this buffer (${basename(buffer.file)}) as ${language.id}`,
+      `Copilot: このバッファ（${basename(buffer.file)}）の設定を外し、${language.id} の設定に従います。`,
     );
   }
 
@@ -377,9 +383,9 @@ export class Copilot {
 
   /**
    * Ask the server for the usage (`checkQuota`) and keep its answer, or
-   * why there is none. While it is not running or signed out there is
-   * nothing to ask. A failure is logged and kept, so it is said wherever
-   * the usage is shown.
+   * why there is none; what was known stands until then. While it is not
+   * running or signed out there is nothing to ask. A failure is logged and
+   * kept, so it is said wherever the usage is shown.
    */
   async refreshUsage(): Promise<Usage> {
     // Every call is the latest word: an answer still on its way is not taken.
@@ -388,25 +394,26 @@ export class Copilot {
       this.#setUsage(this.#running ? { kind: "signedOut" } : { kind: "none" });
       return this.#usage;
     }
-    this.#setUsage({ kind: "asking" });
-    let usage: Usage;
-    try {
-      const answer = await this.#deps.languages.sendRequest(
-        SERVER,
-        "checkQuota",
-        {},
+    const last = knownQuota(this.#usage);
+    this.#setUsage({ kind: "asking", ...(last === undefined ? {} : { last }) });
+    const failed = (failure: unknown, said?: string): Usage => {
+      this.#deps.log.error(
+        `Copilot's usage could not be had: ${failureText(failure)}`,
       );
-      usage = { kind: "known", quota: readQuota(answer) };
-    } catch (failure: unknown) {
-      const message = failureText(failure);
-      this.#deps.log.error(`Copilot's usage could not be had: ${message}`);
-      usage = { kind: "failed", message };
-      if (asked === this.#usageAsked)
-        this.#lastError = {
-          text: `the usage could not be had: ${message}`,
-          at: new Date(),
-        };
-    }
+      return { kind: "failed", ...(said === undefined ? {} : { said }) };
+    };
+    const usage = await this.#deps.languages
+      .sendRequest(SERVER, "checkQuota", {})
+      .then(
+        (answer): Usage => {
+          try {
+            return { kind: "known", quota: readQuota(answer) };
+          } catch (failure: unknown) {
+            return failed(failure);
+          }
+        },
+        (failure: unknown) => failed(failure, failureText(failure)),
+      );
     if (asked === this.#usageAsked) this.#setUsage(usage);
     return usage;
   }
@@ -467,23 +474,26 @@ export class Copilot {
     if (this.#signIn !== undefined) {
       this.#deps.notify(
         "info",
-        `Copilot: a sign-in is under way; the code is ${this.#signIn.userCode}`,
+        `Copilot: サインインの途中です。コードは ${this.#signIn.userCode} です。`,
       );
       return;
     }
-    const answer = await this.#deps.languages.sendRequest(SERVER, "signIn", {});
+    if (this.#doing.has("signIn")) return;
+    const answer = await this.#during("signIn", () =>
+      this.#deps.languages.sendRequest(SERVER, "signIn", {}),
+    );
     const flow = readSignIn(answer);
     if (flow.kind === "status") {
-      this.#deps.notify("info", `Copilot: ${flow.text}`);
+      this.#deps.notify("info", flow.text);
       return;
     }
     this.#setSignIn({ ...flow.flow, waiting: false });
     await this.#deps.copy(flow.flow.userCode);
     const go = await this.#deps.ask(
-      `Copilot: enter ${flow.flow.userCode} on GitHub's sign-in page (it is on the clipboard)`,
+      `GitHub のサインインページで ${flow.flow.userCode} を入力してください（クリップボードにコピーしました）`,
       [
-        { id: "open", label: "Open GitHub's sign-in page" },
-        { id: "cancel", label: "Not now" },
+        { id: "open", label: "サインインページを開く" },
+        { id: "cancel", label: "キャンセル" },
       ],
     );
     if (go !== "open") {
@@ -501,9 +511,9 @@ export class Copilot {
   /** Copy the code of the sign-in under way again (the page's `y`). */
   async copyCode(): Promise<void> {
     const flow = this.#signIn;
-    if (flow === undefined) throw new Error("no sign-in is under way");
+    if (flow === undefined) throw new Error("サインインはもう終わっています。");
     await this.#deps.copy(flow.userCode);
-    this.#deps.notify("info", `Copilot: ${flow.userCode} is on the clipboard`);
+    this.#deps.notify("info", `コピーしました: ${flow.userCode}`);
   }
 
   /**
@@ -512,11 +522,11 @@ export class Copilot {
    */
   async continueSignIn(): Promise<void> {
     const flow = this.#signIn;
-    if (flow === undefined) throw new Error("no sign-in is under way");
+    if (flow === undefined) throw new Error("サインインはもう終わっています。");
     if (flow.waiting) return;
     this.#setSignIn({ ...flow, waiting: true });
     try {
-      await this.#execute(flow.command);
+      await this.#answered(() => this.#execute(flow.command));
     } finally {
       this.#setSignIn(undefined);
     }
@@ -528,17 +538,52 @@ export class Copilot {
   }
 
   async signOut(): Promise<void> {
-    const answer = await this.#deps.languages.sendRequest(SERVER, "signOut", {});
-    const said = objectOf(answer)?.["status"];
-    const status = typeof said === "string" ? said : "signed out";
-    this.#deps.notify("info", `Copilot: ${status}`);
+    if (this.#doing.has("signOut")) return;
+    const answer = await this.#during("signOut", () =>
+      this.#deps.languages.sendRequest(SERVER, "signOut", {}),
+    );
+    const status = objectOf(answer)?.["status"];
+    if (typeof status === "string" && status !== "NotSignedIn") {
+      this.#deps.log.error(`Copilot's signOut answered ${status}`);
+      throw new Error("Copilot からサインアウトできませんでした。もう一度試してください。");
+    }
+    this.#deps.notify("info", "Copilot からサインアウトしました。");
   }
 
   /** Run the command the status offers (sign in, quota). */
   async runStatusCommand(): Promise<void> {
     const command = this.#status?.command;
-    if (command === undefined) throw new Error("the status offers no command");
-    await this.#execute(command);
+    if (command === undefined)
+      throw new Error("Copilot の状態が変わり、この操作はもう要りません。");
+    if (this.#doing.has("command")) return;
+    await this.#during("command", () => this.#execute(command));
+  }
+
+  /** Asks the server for something, said as under way until it answers. */
+  async #during<T>(what: Doing, run: () => Promise<T>): Promise<T> {
+    this.#doing.add(what);
+    this.#changed();
+    try {
+      return await this.#answered(run);
+    } finally {
+      this.#doing.delete(what);
+      this.#changed();
+    }
+  }
+
+  /** Runs a request the person made; the server's refusal is thrown as a sentence for them that quotes it. */
+  async #answered<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (failure: unknown) {
+      const said = failureText(failure);
+      this.#deps.log.error(`Copilot's server refused: ${said}`);
+      throw new Error(
+        this.#running
+          ? `Copilot に断られました。もう一度試してください。（Copilot の応答: ${said}）`
+          : "Copilot はまだ動いていません。エディタでファイルを開いてから、もう一度試してください。",
+      );
+    }
   }
 
   dispose(): void {
@@ -706,12 +751,16 @@ export function readSignIn(
       throw new Error("Copilot's signIn answered a code with no command");
     return { kind: "flow", flow: { userCode, command } };
   }
-  const status = one["status"];
-  if (typeof status === "string") {
+  if (typeof one["status"] === "string") {
+    const status = statusOfCheck(answer);
+    if (status.kind !== "Normal") return { kind: "status", text: said(status) };
     const user = one["user"];
     return {
       kind: "status",
-      text: typeof user === "string" ? `${status} (${user})` : status,
+      text:
+        typeof user === "string"
+          ? `Copilot にはもう ${user} でサインインしています。`
+          : "Copilot にはもうサインインしています。",
     };
   }
   throw new Error("Copilot's signIn answered neither a code nor a status");

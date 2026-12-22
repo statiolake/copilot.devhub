@@ -26,10 +26,11 @@ import {
 } from "../src/ui/page.js";
 import { planName, quotaLines, readQuota, type Usage } from "../src/ui/quota.js";
 import {
+  fromText,
+  QUOTA_REACHED,
   CLICK,
   itemStatus,
   readStatus,
-  scopesText,
   statusOfCheck,
   type CopilotStatus,
   type Scopes,
@@ -147,12 +148,12 @@ describe("Copilot against a fake of its server", () => {
     // Not signed in: a word in the language item, the sentence in its
     // tooltip, and the server withheld.
     await expect.poll(() => devhub!.statuses.at(-1)).toEqual({
-      text: "signed out",
+      text: "未サインイン",
       tone: "error",
       detail: [
-        "You are not signed into GitHub.",
-        "Sign in with :Copilot signin",
-        "Usage: sign in to see it",
+        "GitHub にサインインしていません。",
+        "ダッシュボードからサインインできます",
+        "使用量: サインインすると表示します",
         CLICK,
       ].join("\n"),
       serving: false,
@@ -170,7 +171,7 @@ describe("Copilot against a fake of its server", () => {
     await copilot.signIn();
     expect(seen.copied).toEqual(["ABCD-EFGH"]);
     expect(seen.asked).toEqual([
-      "Copilot: enter ABCD-EFGH on GitHub's sign-in page (it is on the clipboard)",
+      "GitHub のサインインページで ABCD-EFGH を入力してください（クリップボードにコピーしました）",
     ]);
     // GitHub's page, through window/showDocument (DevHub's browser).
     await expect
@@ -186,15 +187,15 @@ describe("Copilot against a fake of its server", () => {
     await expect
       .poll(() => devhub!.statuses.at(-1), { timeout: 5000 })
       .toEqual({
-        text: "ready",
+        text: "準備完了",
         tone: "info",
         detail: [
-          "Signed in and ready",
-          "Plan: Copilot Free",
-          "Code completions: 25% used",
-          "Chat messages: 10% used",
-          "Premium requests: 100% used",
-          "Resets: 2027-01-01",
+          "サインイン済みで、提案できます",
+          "プラン: Copilot Free",
+          "コード補完: 25% 使用",
+          "チャット: 10% 使用",
+          "プレミアムリクエスト: 100% 使用",
+          "リセット: 2027-01-01",
           CLICK,
         ].join("\n"),
       });
@@ -216,11 +217,11 @@ describe("Copilot against a fake of its server", () => {
     await copilot.signIn();
     expect(seen.notified.at(-1)).toEqual([
       "info",
-      "Copilot: AlreadySignedIn (octocat)",
+      "Copilot にはもう octocat でサインインしています。",
     ]);
 
     await copilot.signOut();
-    expect(seen.notified.at(-1)).toEqual(["info", "Copilot: NotSignedIn"]);
+    expect(seen.notified.at(-1)).toEqual(["info", "Copilot からサインアウトしました。"]);
     await expect
       .poll(() => devhub!.statuses.at(-1))
       .toEqual(expect.objectContaining({ serving: false }));
@@ -403,8 +404,8 @@ describe("Copilot against a fake of its server", () => {
     expect(await asked()).toBe(1);
     await expect
       .poll(() => devhub!.statuses.map((one) => one?.text))
-      .toEqual(expect.arrayContaining(["working"]));
-    await expect.poll(() => devhub!.statuses.at(-1)?.text).toBe("ready");
+      .toEqual(expect.arrayContaining(["処理中"]));
+    await expect.poll(() => devhub!.statuses.at(-1)?.text).toBe("準備完了");
 
     // The scopes: DevHub's value for the file, with its source.
     seen.active?.(
@@ -422,16 +423,12 @@ describe("Copilot against a fake of its server", () => {
         from: "typescript, editor-settings.toml",
       },
     });
-    expect(scopesText(copilot.scopes)).toBe(
-      "on for this typescript buffer (typescript, editor-settings.toml); off everywhere",
-    );
-
     // :Copilot enable: everywhere, for this run (`:setglobal`).
     await copilot.setEnabled(true, "everywhere");
     expect(settings.run.global).toEqual({ enabled: true });
     expect(seen.notified.at(-1)).toEqual([
       "info",
-      "Copilot: on everywhere, for this run",
+      "Copilot をすべてのファイルでオンにしました（DevHub を終了するまで）。",
     ]);
     expect(await devhub.typed("file:///w/a.py", "python")).toBeDefined();
 
@@ -445,7 +442,7 @@ describe("Copilot against a fake of its server", () => {
     expect(settings.run.languages).toEqual({ markdown: { enabled: false } });
     expect(seen.notified.at(-1)).toEqual([
       "info",
-      "Copilot: off for markdown, for this run",
+      "Copilot を markdown でオフにしました（DevHub を終了するまで）。",
     ]);
     expect(await devhub.typed("file:///w/README.md", "markdown")).toBeUndefined();
     expect(await devhub.typed("file:///w/a.py", "python")).toBeDefined();
@@ -456,7 +453,7 @@ describe("Copilot against a fake of its server", () => {
     expect(settings.buffers).toEqual({ "/w/README.md": { enabled: true } });
     expect(seen.notified.at(-1)).toEqual([
       "info",
-      "Copilot: on for this buffer (README.md)",
+      "Copilot をこのバッファ（README.md）でオンにしました。",
     ]);
     expect(await devhub.typed("file:///w/README.md", "markdown")).toBeDefined();
     expect(await devhub.typed("file:///w/NOTES.md", "markdown")).toBeUndefined();
@@ -493,7 +490,7 @@ describe("Copilot against a fake of its server", () => {
     expect(settings.run.global).toEqual({ enabled: false });
     expect(seen.notified.at(-1)).toEqual([
       "info",
-      "Copilot: off everywhere, for this run (typescript has its own value: on; :Copilot disable --language)",
+      "Copilot をすべてのファイルでオフにしました（DevHub を終了するまで）。typescript には独自の設定があり、オンのままです。",
     ]);
     expect(await devhub.typed("file:///w/a.ts", "typescript")).toBeDefined();
     expect(await devhub.typed("file:///w/a.py", "python")).toBeUndefined();
@@ -506,10 +503,10 @@ describe("Copilot against a fake of its server", () => {
     // --language and --buffer need a file an Editor has shown.
     const fresh = new Copilot(deps(devhub.languages, "open", settings).deps);
     await expect(fresh.setEnabled(false, "language")).rejects.toThrow(
-      "no Editor has shown a file yet",
+      "エディタでまだファイルを開いていません",
     );
     await expect(fresh.dropEnabled("buffer")).rejects.toThrow(
-      "no Editor has shown a file yet",
+      "エディタでまだファイルを開いていません",
     );
     fresh.dispose();
   });
@@ -535,24 +532,20 @@ describe("Copilot against a fake of its server", () => {
     expect(await devhub.typed("file:///w/a.py")).toBeDefined();
     await expect.poll(asked).toBeGreaterThan(before);
 
-    // An answer that cannot be read is logged, shown, and kept as the last
-    // error, never guessed at.
+    // An answer that cannot be read is logged and shown, never
+    // guessed at.
     await devhub.request("fake/quota", { copilotPlan: "free" });
     expect(await copilot.refreshUsage()).toEqual({
       kind: "failed",
-      message: "checkQuota gave no completions",
     });
     expect(seen.logged).toEqual([
       "error: Copilot's usage could not be had: checkQuota gave no completions",
     ]);
     expect(devhub.statuses.at(-1)?.detail).toContain(
-      "Usage: not known: checkQuota gave no completions",
+      "使用量: 読み込めませんでした",
     );
     expect(JSON.stringify(regions(copilot.state))).toContain(
-      "Usage not known: checkQuota gave no completions",
-    );
-    expect(copilot.state.lastError?.text).toBe(
-      "the usage could not be had: checkQuota gave no completions",
+      "使用量を読み込めませんでした",
     );
 
     // Signed out while an answer is on its way: the late answer is not taken.
@@ -565,7 +558,7 @@ describe("Copilot against a fake of its server", () => {
     copilot.dispose();
   });
 
-  it("has :Copilot dashboard, which the status bar's word runs, and enable, disable, toggle (everywhere, --language or --buffer) as commands", async () => {
+  it("has :Copilot dashboard and enable, disable, toggle (everywhere, --language or --buffer) as commands", async () => {
     // A server not running yet (DevHub refuses requests): only the switch speaks.
     const statuses: (ServerStatus | undefined)[] = [];
     const languages = {
@@ -638,7 +631,7 @@ describe("Copilot against a fake of its server", () => {
     );
     const manifest = MANIFEST as unknown as {
       command: { palette: { id: string }[] };
-      parts: { ui: { servers: { statusCommand?: string }[] } };
+      parts: { ui: { servers: { statusPage?: boolean }[] } };
     };
     expect(manifest.command.palette.map((one) => one.id).sort()).toEqual(
       [...commands.keys()].sort(),
@@ -646,19 +639,19 @@ describe("Copilot against a fake of its server", () => {
     // Each says itself in one line (the command line's completion, --help).
     expect([...titles.keys()].sort()).toEqual([...commands.keys()].sort());
     for (const title of titles.values()) expect(title).toMatch(/^\S.*\S$/u);
-    // A click on the server's word in the status bar runs the dashboard.
-    expect(manifest.parts.ui.servers[0]!.statusCommand).toBe("dashboard");
+    // A click on the server's word in the status bar opens the page over it.
+    expect(manifest.parts.ui.servers[0]!.statusPage).toBe(true);
 
     // No Editor has shown a file: nowhere to open it, said.
     await expect(commands.get("dashboard")!([])).rejects.toThrow(
-      "no Editor has shown a file yet",
+      "エディタでまだファイルを開いていません",
     );
     await commands.get("toggle")!([]);
     await commands.get("toggle")!([]);
     await commands.get("disable")!([]);
     expect(settings.run.global).toEqual({ enabled: false });
     await expect(commands.get("disable")!(["--language"])).rejects.toThrow(
-      "no Editor has shown a file yet",
+      "エディタでまだファイルを開いていません",
     );
     tellActive?.(active("/w/notes.md", "markdown"));
     // Opened in the Workspace of the file an Editor showed.
@@ -674,20 +667,20 @@ describe("Copilot against a fake of its server", () => {
     });
     expect(settings.buffers).toEqual({ "/w/notes.md": { enabled: false } });
     expect(notified).toEqual([
-      "Copilot: off everywhere, for this run",
-      "Copilot: on everywhere, for this run",
-      "Copilot: off everywhere, for this run",
-      "Copilot: on everywhere, for this run",
-      "Copilot: off for markdown, for this run",
-      "Copilot: on for markdown, for this run",
-      "Copilot: off for this buffer (notes.md)",
+      "Copilot をすべてのファイルでオフにしました（DevHub を終了するまで）。",
+      "Copilot をすべてのファイルでオンにしました（DevHub を終了するまで）。",
+      "Copilot をすべてのファイルでオフにしました（DevHub を終了するまで）。",
+      "Copilot をすべてのファイルでオンにしました（DevHub を終了するまで）。",
+      "Copilot を markdown でオフにしました（DevHub を終了するまで）。",
+      "Copilot を markdown でオンにしました（DevHub を終了するまで）。",
+      "Copilot をこのバッファ（notes.md）でオフにしました。",
     ]);
     expect(() => commands.get("disable")!(["buffer"])).toThrow(
-      ":Copilot disable takes only --language or --buffer, not buffer",
+      ":Copilot disable に付けられるのは --language か --buffer だけです: buffer",
     );
     expect(completions.get("toggle")!([])).toEqual(["--language", "--buffer"]);
     expect(() => commands.get("dashboard")!(["x"])).toThrow(
-      ":Copilot dashboard takes no words, not x",
+      ":Copilot dashboard に引数は付けられません: x",
     );
     // Not running: nothing to say, DevHub's default; on and off are DevHub's to say.
     expect(statuses).toEqual([]);
@@ -733,14 +726,14 @@ describe("Copilot against a fake of its server", () => {
     const switches = () =>
       (last().find((node) => node.id === "switches") as ListNode).sections![0]!
         .rows;
-    await expect.poll(() => JSON.stringify(last())).toContain("Signed in as octocat · Copilot Free");
+    await expect.poll(() => JSON.stringify(last())).toContain("octocat でサインイン中 · Copilot Free");
     expect(switches().map((row) => [row.id, row.badge, row.description])).toEqual([
-      ["everywhere", "off", "every file with no value of its own"],
-      ["language", "on", "its own value: goes before everywhere's"],
+      ["everywhere", "オフ", "独自の設定がないファイル"],
+      ["language", "オン", "独自の設定（すべてのファイルの設定より優先）"],
       [
         "buffer",
-        "on",
-        "as typescript (typescript, editor-settings.toml)",
+        "オン",
+        "typescript の設定に従う（typescript、editor-settings.toml）",
       ],
     ]);
     // Each row's switch sets its own scope.
@@ -756,7 +749,7 @@ describe("Copilot against a fake of its server", () => {
       .toEqual({ "/w/a.ts": { enabled: true } });
     await expect
       .poll(() => switches().map((row) => row.badge))
-      .toEqual(["on", "off", "on"]);
+      .toEqual(["オン", "オフ", "オン"]);
     act!(ACTION.drop, { row: ROW.buffer });
     await expect.poll(() => settings.buffers).toEqual({ "/w/a.ts": {} });
     act!(ACTION.drop, { row: ROW.language });
@@ -766,17 +759,17 @@ describe("Copilot against a fake of its server", () => {
     await expect
       .poll(() => said)
       .toEqual([
-        "Copilot: everywhere's value has none under it: turn it on or off",
+        "Copilot: すべてのファイルの設定は外せません。オンかオフに切り替えてください。",
       ]);
     await expect
       .poll(() => JSON.stringify(last()))
-      .toContain("everywhere's value has none under it");
+      .toContain("すべてのファイルの設定は外せません");
     // The usage, a bar per limited kind.
     expect(last()).toContainEqual({
       type: "progress",
       id: "usage-completions",
       value: 0.25,
-      label: "Code completions: 25% used",
+      label: "コード補完: 25% 使用",
     });
     // The server's messages: where they are.
     expect(last()).toContainEqual({
@@ -812,12 +805,12 @@ describe("Copilot against a fake of its server", () => {
     await copilot.probe();
     expect(copilot.state.running).toBe(true);
     expect(stateLine(copilot.state)).toEqual({
-      text: "Signed out: You are not signed into GitHub.",
+      text: "GitHub にサインインしていません。",
       tone: "error",
     });
     expect(devhub.statuses.at(-1)).toEqual(
       expect.objectContaining({
-        text: "signed out",
+        text: "未サインイン",
         tone: "error",
         serving: false,
       }),
@@ -890,34 +883,34 @@ describe("the pieces", () => {
     // Signed out (the whole server withheld), the server's warning, the
     // quota reached, working, inactive, ready.
     expect(word(status("Error", false, "You are not signed into GitHub."))).toEqual({
-      text: "signed out",
+      text: "未サインイン",
       tone: "error",
       serving: false,
     });
     expect(word(status("Warning", true, "Rate limited"))).toEqual({
-      text: "warning",
+      text: "警告",
       tone: "warning",
       serving: undefined,
     });
     expect(word(status("Normal", true), used(0))).toEqual({
-      text: "quota reached",
+      text: "上限に到達",
       tone: "warning",
       serving: undefined,
     });
     // Used up with overage permitted is no stop.
-    expect(word(status("Normal"), used(0, true))?.text).toBe("ready");
+    expect(word(status("Normal"), used(0, true))?.text).toBe("準備完了");
     expect(word(status("Normal", true), used(40))).toEqual({
-      text: "working",
+      text: "処理中",
       tone: "info",
       serving: undefined,
     });
     expect(word(status("Inactive", false, "Excluded"))).toEqual({
-      text: "inactive",
+      text: "対象外",
       tone: "info",
       serving: undefined,
     });
     expect(word(status("Normal"))).toEqual({
-      text: "ready",
+      text: "準備完了",
       tone: "info",
       serving: undefined,
     });
@@ -925,25 +918,24 @@ describe("the pieces", () => {
     expect(
       itemStatus(status("Warning", false, "Rate limited"), {
         kind: "failed",
-        message: "Failed to fetch quota info",
+        said: "Failed to fetch quota info",
       })?.detail,
     ).toBe(
-      ["Rate limited", "Usage: not known: Failed to fetch quota info", CLICK].join("\n"),
+      ["Rate limited", "使用量: 読み込めませんでした", CLICK].join("\n"),
     );
     expect(
       itemStatus(status("Inactive", false, "Excluded"), none)?.detail,
     ).toBe(["Excluded", CLICK].join("\n"));
   });
 
-  it("say the scopes in one line: the buffer's, with where its value comes from, and everywhere", () => {
-    expect(scopesText({ everywhere: true })).toBe("on everywhere");
-    expect(
-      scopesText({
-        everywhere: true,
-        language: { id: "markdown", on: true, own: undefined },
-        buffer: { file: "/w/a.md", on: false, own: true, from: "this buffer" },
-      }),
-    ).toBe("off for this markdown buffer (this buffer); on everywhere");
+  it("say where a value comes from in Japanese, keeping the names", () => {
+    expect(fromText("this buffer")).toBe("このバッファの設定");
+    expect(fromText("markdown, set for this run")).toBe(
+      "markdown、DevHub を終了するまでの設定",
+    );
+    expect(fromText("markdown, editor-settings.toml")).toBe(
+      "markdown、editor-settings.toml",
+    );
   });
 
   it("read checkQuota's answer as the server gives it, and say it", () => {
@@ -963,11 +955,11 @@ describe("the pieces", () => {
       canUpgradePlan: false,
     });
     expect(quotaLines(quota)).toEqual([
-      "Plan: Copilot Pro",
-      "Code completions: unlimited",
-      "Chat messages: unlimited",
-      "Premium requests: 88% used (37.5 of 300 left), overage permitted",
-      "Resets: 2027-01-01",
+      "プラン: Copilot Pro",
+      "コード補完: 無制限",
+      "チャット: 無制限",
+      "プレミアムリクエスト: 88% 使用（残り 37.5 / 300）、超過分も使えます",
+      "リセット: 2027-01-01",
     ]);
     expect(planName("free")).toBe("Copilot Free");
     expect(planName("pro_trial")).toBe("Copilot pro_trial");
@@ -980,11 +972,11 @@ describe("the pieces", () => {
       resetDate: "",
     });
     expect(quotaLines(bare)).toEqual([
-      "Plan: not given by the server",
-      "Code completions: 50% used",
-      "Chat messages: 50% used",
-      "Premium requests: 100% used",
-      "Resets: not given by the server",
+      "プラン: 不明",
+      "コード補完: 50% 使用",
+      "チャット: 50% 使用",
+      "プレミアムリクエスト: 100% 使用",
+      "リセット: 不明",
     ]);
     // Anything else is refused, never guessed at.
     expect(() => readQuota(null)).toThrow("checkQuota answered no object");
@@ -1016,7 +1008,7 @@ describe("the pieces", () => {
     expect(statusOfCheck({ status: "NotAuthorized" }).kind).toBe("Error");
     expect(statusOfCheck({ status: "Odd" })).toEqual({
       kind: "Warning",
-      message: "Copilot: Odd",
+      message: "Copilot の応答: Odd",
       busy: false,
     });
     expect(() => statusOfCheck({})).toThrow("no status");
@@ -1050,6 +1042,7 @@ describe("the pieces", () => {
       running: true,
       status: undefined,
       signIn: undefined,
+      doing: new Set<never>(),
       account: undefined,
       scopes,
       usage: none,
@@ -1080,31 +1073,31 @@ describe("the pieces", () => {
       chat: { percentRemaining: 100, unlimited: true, overagePermitted: false },
     });
     // The state line, for each status.
-    expect(stateLine({ ...base, running: false }).text).toMatch(/^Not running/u);
-    expect(stateLine(base)).toEqual({ text: "Running, no status yet" });
+    expect(stateLine({ ...base, running: false }).text).toMatch(/^Copilot はまだ動いていません/u);
+    expect(stateLine(base)).toEqual({ text: "Copilot の状態を確認しています…" });
     expect(
       stateLine({ ...base, status: status("Error", false, "You are not signed into GitHub.") }),
-    ).toEqual({ text: "Signed out: You are not signed into GitHub.", tone: "error" });
+    ).toEqual({ text: "GitHub にサインインしていません。", tone: "error" });
     expect(stateLine({ ...base, status: status("Warning", false, "Rate limited") })).toEqual({
-      text: "Warning: Rate limited",
+      text: "警告: Rate limited",
       tone: "warning",
     });
     expect(
       stateLine({ ...base, status: status("Normal"), usage: { kind: "known", quota: reached } }),
     ).toEqual({
-      text: "Quota reached: the code completions quota is used up",
+      text: QUOTA_REACHED,
       tone: "warning",
     });
     expect(stateLine({ ...base, status: status("Normal", true) })).toEqual({
-      text: "Working: making a suggestion",
+      text: "提案を作っています",
       tone: "info",
     });
     expect(stateLine({ ...base, status: status("Inactive", false, "Excluded") })).toEqual({
-      text: "Inactive: Excluded",
+      text: "対象外: Excluded",
       tone: "info",
     });
     expect(stateLine({ ...base, status: status("Normal") })).toEqual({
-      text: "Ready",
+      text: "準備完了",
       tone: "added",
     });
 
@@ -1113,16 +1106,21 @@ describe("the pieces", () => {
       type: "toolbar",
       id: "account",
       items: [
-        { kind: "text", text: "Not signed in" },
+        { kind: "text", text: "サインインしていません" },
         {
           kind: "button",
           action: ACTION.signIn,
-          label: "Sign in to GitHub",
+          label: "サインイン",
           key: "s",
-          disabled: "Its server starts with the first file an Editor opens",
+          icon: "sign-in",
+          disabled: "エディタでファイルを開くとサインインできます",
         },
       ],
     });
+    // A press is answered on its button until the server answers.
+    expect(
+      JSON.stringify(regions({ ...base, doing: new Set(["signIn"] as const) })),
+    ).toContain('"icon":"loading~spin","disabled":"サインインを始めています"');
     // A sign-in under way: its code, and its keys.
     const flow = regions({
       ...base,
@@ -1158,9 +1156,9 @@ describe("the pieces", () => {
       type: "toolbar",
       id: "account",
       items: [
-        { kind: "text", text: "Signed in as octocat · Copilot Free" },
-        { kind: "button", action: ACTION.signOut, label: "Sign out", key: "S" },
-        { kind: "button", action: ACTION.statusCommand, label: "Manage Copilot", key: "r" },
+        { kind: "text", text: "octocat でサインイン中 · Copilot Free" },
+        { kind: "button", action: ACTION.signOut, label: "サインアウト", key: "S", icon: "sign-out" },
+        { kind: "button", action: ACTION.statusCommand, label: "Manage Copilot", key: "r", icon: "github" },
       ],
     });
     // The three scopes, each with its value and where it comes from.
@@ -1173,34 +1171,34 @@ describe("the pieces", () => {
     ).toEqual([
       {
         id: "everywhere",
-        label: "Everywhere",
+        label: "すべてのファイル",
         icon: "pass",
-        badge: "on",
-        description: "every file with no value of its own",
+        badge: "オン",
+        description: "独自の設定がないファイル",
       },
       {
         id: "language",
-        label: "For markdown",
+        label: "markdown のファイル",
         icon: "circle-slash",
-        badge: "off",
+        badge: "オフ",
         tone: "warning",
-        description: "its own value: goes before everywhere's",
+        description: "独自の設定（すべてのファイルの設定より優先）",
       },
       {
         id: "buffer",
-        label: "For this buffer (README.md)",
+        label: "このバッファ（README.md）",
         icon: "circle-slash",
-        badge: "off",
+        badge: "オフ",
         tone: "warning",
-        description: "as markdown (markdown, set for this run)",
+        description: "markdown の設定に従う（markdown、DevHub を終了するまでの設定）",
       },
     ]);
     const list = drawn.find((node) => node.id === "switches") as ListNode;
     expect(list.actions).toEqual([
-      { name: ACTION.toggle, label: "Turn on or off", key: "<Space>" },
+      { name: ACTION.toggle, label: "オンとオフを切り替え", key: "<Space>" },
       {
         name: ACTION.drop,
-        label: "Drop its own value (the one under it shows through)",
+        label: "独自の設定を外す",
         key: "x",
       },
     ]);
@@ -1214,49 +1212,57 @@ describe("the pieces", () => {
     expect(drawn).toContainEqual({
       type: "text",
       id: "usage",
-      text: "Usage: Copilot Free · resets 2027-01-01",
+      text: "使用量: Copilot Free · リセット: 2027-01-01",
     });
     expect(drawn).toContainEqual({
       type: "progress",
       id: "usage-completions",
       value: 0.25,
-      label: "Code completions: 25% used",
+      label: "コード補完: 25% 使用",
     });
     expect(drawn).toContainEqual({
       type: "progress",
       id: "usage-premiumInteractions",
       value: 1,
-      label: "Premium requests: 100% used (0 of 50 left)",
+      label: "プレミアムリクエスト: 100% 使用（残り 0 / 50）",
     });
     expect(drawn).toContainEqual({
       type: "text",
       id: "usage-chat",
-      text: "Chat messages: unlimited",
+      text: "チャット: 無制限",
     });
     expect(
       regions({
         ...base,
         status: status("Normal"),
-        usage: { kind: "failed", message: "Failed to fetch quota info" },
+        usage: { kind: "failed", said: "Failed to fetch quota info" },
       }),
-    ).toContainEqual({
-      type: "text",
-      id: "usage",
-      text: "Usage not known: Failed to fetch quota info",
-      tone: "error",
-    });
+    ).toContainEqual(
+      expect.objectContaining({
+        type: "empty",
+        state: "failure",
+        title: "使用量を読み込めませんでした",
+        message: expect.stringContaining("Failed to fetch quota info") as string,
+      }),
+    );
+    // Asked for the first time: a wait. Asked again: what was known stands,
+    // its button at work.
+    expect(regions({ ...base, usage: { kind: "asking" } })).toContainEqual(
+      expect.objectContaining({ type: "empty", state: "waiting" }),
+    );
+    const again = regions({ ...base, usage: { kind: "asking", last: quota } });
+    expect(again).toContainEqual(
+      expect.objectContaining({ id: "usage-completions", value: 0.25 }),
+    );
+    expect(JSON.stringify(again)).toContain("loading~spin");
     // The last error, and where the server's messages are.
     expect(drawn).toContainEqual({
       type: "text",
       id: "last-error",
-      text: `Last error (${new Date(2026, 11, 13, 9, 30).toLocaleTimeString()}): Rate limited`,
+      text: `最後のエラー（${new Date(2026, 11, 13, 9, 30).toLocaleTimeString("ja-JP")}）: Rate limited`,
       tone: "error",
     });
-    expect(regions(base)).toContainEqual({
-      type: "text",
-      id: "last-error",
-      text: "No error since DevHub started.",
-    });
+    expect(regions(base).map((node) => node.id)).not.toContain("last-error");
     for (const state of [flow, drawn]) {
       const buttons = state.flatMap((node) =>
         node.type === "toolbar" ? node.items : [],

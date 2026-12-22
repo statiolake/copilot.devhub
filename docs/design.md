@@ -113,16 +113,16 @@ in this order:
 
 | When | The item | The server |
 | --- | --- | --- |
-| `Error` ("not authorized and authenticated") | `copilot: signed out`, error colour | withheld: DevHub asks nothing, rather than fail at each key |
-| `Warning` | `copilot: warning`, warning colour | asked |
-| the completions quota used up, no overage | `copilot: quota reached`, warning colour | asked |
-| `busy` (`Normal` or `Inactive`) | `copilot: working` | asked |
-| `Inactive` | `copilot: inactive` | asked |
-| `Normal` | `copilot: ready` | asked |
+| `Error` ("not authorized and authenticated") | `copilot: 未サインイン`, error colour | withheld: DevHub asks nothing, rather than fail at each key |
+| `Warning` | `copilot: 警告`, warning colour | asked |
+| the completions quota used up, no overage | `copilot: 上限に到達`, warning colour | asked |
+| `busy` (`Normal` or `Inactive`) | `copilot: 処理中` | asked |
+| `Inactive` | `copilot: 対象外` | asked |
+| `Normal` | `copilot: 準備完了` | asked |
 
 The server says `busy` while a completion is in flight (its
 `trackCompletionJob`: true when the first starts, false when the last
-ends), so `working` is the ghost text being made. The bar holds a word,
+ends), so `処理中` is the ghost text being made. The bar holds a word,
 no sentence: the tooltip (`detail`) says the server's sentence, how to
 sign in, the usage, and that a click opens the dashboard. Off for a file
 is DevHub's word, not this rule's (above). The status's own `command` (a
@@ -145,7 +145,7 @@ What it shows, top to bottom:
 - **Suggestions**: a list of the three scopes of `enabled`, each with its
   value and where it comes from; `<CR>` or `<Space>` turns a row over,
   `x` drops a language's or a buffer's value;
-- **Usage**: the plan and reset date, a bar per limited kind (`u` asks
+- **Usage**: the plan and reset date, a bar per limited kind (`R` asks
   again; asked when the dashboard opens or is shown, and on
   `copilot/quotaChange`);
 - the last failure or warning (a command's, the usage's, the server's
@@ -234,8 +234,8 @@ kind).
 1. `signIn` answers `{ userCode, command }`. When there is nothing to sign
    in to, it answers a `status` instead (the real server says
    `AlreadySignedIn` and the user), which is said as it is.
-2. The code goes on the clipboard and is shown: in a quick pick ("enter
-   ABCD-EFGH on GitHub's sign-in page") and on the page while the sign-in
+2. The code goes on the clipboard and is shown: in a quick pick
+   (「GitHub のサインインページで ABCD-EFGH を入力してください」) and on the page while the sign-in
    lasts (`y` copies it again).
 3. "Open GitHub's sign-in page" runs the command
    (`workspace/executeCommand`). The server asks `window/showDocument` for

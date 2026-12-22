@@ -9,12 +9,12 @@
     "ex": "Copilot",
     "part": "ui",
     "palette": [
-      { "id": "dashboard", "title": "Copilot: Dashboard" },
-      { "id": "enable", "title": "Copilot: Turn On" },
-      { "id": "disable", "title": "Copilot: Turn Off" },
-      { "id": "toggle", "title": "Copilot: Turn On or Off" },
-      { "id": "signin", "title": "Copilot: Sign In" },
-      { "id": "signout", "title": "Copilot: Sign Out" }
+      { "id": "dashboard", "title": "Copilot: ダッシュボード" },
+      { "id": "enable", "title": "Copilot: オンにする" },
+      { "id": "disable", "title": "Copilot: オフにする" },
+      { "id": "toggle", "title": "Copilot: オンとオフを切り替え" },
+      { "id": "signin", "title": "Copilot: サインイン" },
+      { "id": "signout", "title": "Copilot: サインアウト" }
     ]
   },
   "page": {
@@ -62,25 +62,25 @@
       "scope": "person",
       "scopes": ["global", "language", "buffer"],
       "default": true,
-      "description": "Whether Copilot serves a file: off, DevHub gives its server nothing of it. Set everywhere, for a language ([language.markdown.copilot] enabled = false) or for a buffer (:setbuffer copilot.enabled false); :Copilot enable, disable and toggle (--language, --buffer) and the dashboard set it for this run"
+      "description": "Copilot がファイルに提案するか。オフのファイルの内容は Copilot に渡らない。全体、言語（[language.markdown.copilot] enabled = false）、バッファ（:setbuffer copilot.enabled false）ごとに決められる"
     },
     "proxy": {
       "type": "string",
       "scope": "person",
       "default": "",
-      "description": "The HTTP proxy Copilot's server goes through (http://host:port); empty for none"
+      "description": "Copilot が使う HTTP プロキシ（http://host:port）。空なら使わない"
     },
     "proxy_strict_ssl": {
       "type": "boolean",
       "scope": "person",
       "default": true,
-      "description": "Whether the proxy's certificate is checked"
+      "description": "プロキシの証明書を検証するか"
     },
     "enterprise_uri": {
       "type": "string",
       "scope": "person",
       "default": "",
-      "description": "Your GitHub Enterprise's address (https://example.ghe.com); empty for github.com"
+      "description": "GitHub Enterprise のアドレス（https://example.ghe.com）。空なら github.com"
     }
   }
 }

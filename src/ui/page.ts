@@ -21,10 +21,13 @@
  *   `:setglobal`, `:setlanguage` and `:setbuffer` do; `--persist` on
  *   those writes the file.
  * - **Usage**: the plan, a bar per limited kind with its share used, the
- *   reset date (`u` asks again; asked when the dashboard opens and when
+ *   reset date (`R` reads it again; what was known stands meanwhile; asked when the dashboard opens and when
  *   the server says it changed).
- * - **Trouble**: the last failure or warning, and where the server's own
- *   messages are (`:lsp trace copilot`).
+ * - **Trouble**, once there was one: the last failure or warning, and where
+ *   the server's own messages are (`:lsp trace copilot`).
+ *
+ * A press is answered at once: its button has a spinner until the server
+ * answers (`CopilotState.doing`, the usage's `asking`).
  */
 import type {
   Disposable,
@@ -33,9 +36,23 @@ import type {
   PageNode,
   Role,
 } from "@devhub/api";
-import type { Copilot, CopilotState } from "./copilot.js";
-import { KINDS, planName, usageText, usedShare, type Usage } from "./quota.js";
-import { quotaReached, said, type Scopes } from "./status.js";
+import type { Copilot, CopilotState, Doing } from "./copilot.js";
+import {
+  KINDS,
+  knownQuota,
+  planName,
+  usageText,
+  usedShare,
+  type Usage,
+} from "./quota.js";
+import {
+  fromText,
+  onOff,
+  QUOTA_REACHED,
+  quotaReached,
+  said,
+  type Scopes,
+} from "./status.js";
 
 export const ACTION = {
   signIn: "signIn",
@@ -59,8 +76,6 @@ export const ROW = {
   buffer: "buffer",
 } as const;
 
-const onOff = (on: boolean): string => (on ? "on" : "off");
-
 /** The server's state in a few words, and its tone. */
 export function stateLine(state: CopilotState): {
   readonly text: string;
@@ -68,28 +83,34 @@ export function stateLine(state: CopilotState): {
 } {
   if (!state.running)
     return {
-      text: "Not running: Copilot's language server starts with the first file an Editor opens",
+      text: "Copilot はまだ動いていません。エディタでファイルを開くと始まります。",
     };
   const status = state.status;
-  if (status === undefined) return { text: "Running, no status yet" };
+  if (status === undefined) return { text: "Copilot の状態を確認しています…" };
   switch (status.kind) {
     case "Error":
-      return { text: `Signed out: ${said(status)}`, tone: "error" };
+      return { text: said(status), tone: "error" };
     case "Warning":
-      return { text: `Warning: ${said(status)}`, tone: "warning" };
+      return { text: `警告: ${said(status)}`, tone: "warning" };
     case "Inactive":
     case "Normal":
       if (quotaReached(state.usage))
         return {
-          text: "Quota reached: the code completions quota is used up",
+          text: QUOTA_REACHED,
           tone: "warning",
         };
-      if (status.busy) return { text: "Working: making a suggestion", tone: "info" };
+      if (status.busy) return { text: "提案を作っています", tone: "info" };
       if (status.kind === "Inactive")
-        return { text: `Inactive: ${said(status)}`, tone: "info" };
-      return { text: "Ready", tone: "added" };
+        return { text: `対象外: ${said(status)}`, tone: "info" };
+      return { text: "準備完了", tone: "added" };
   }
 }
+
+/** The buttons the server names in a status, in Japanese; one not known here keeps its name. */
+const COMMANDS: Readonly<Record<string, string>> = {
+  "Sign in": "サインイン",
+  "Sign In": "サインイン",
+};
 
 /** The server's state, the account, and signing in or out. */
 function stateRegions(state: CopilotState): PageNode[] {
@@ -109,8 +130,8 @@ function stateRegions(state: CopilotState): PageNode[] {
         type: "text",
         id: "how",
         text: flow.waiting
-          ? "GitHub's sign-in page is open in DevHub's browser. Enter this code there; Copilot's state changes here once you are done."
-          : "Enter this code on GitHub's sign-in page. It is on the clipboard.",
+          ? "内蔵ブラウザで開いた GitHub のサインインページに、このコードを入力してください。終わると、ここの表示が変わります。"
+          : "GitHub のサインインページで、このコードを入力してください。クリップボードにコピーしてあります。",
       },
       { type: "badge", id: "code", text: flow.userCode, tone: "accent" },
       {
@@ -120,20 +141,23 @@ function stateRegions(state: CopilotState): PageNode[] {
           {
             kind: "button",
             action: ACTION.copyCode,
-            label: "Copy the code",
+            label: "コードをコピー",
+            icon: "copy",
             key: "y",
           },
           {
             kind: "button",
             action: ACTION.continueSignIn,
-            label: "Open GitHub's sign-in page",
+            label: "サインインページを開く",
+            icon: "link-external",
             key: "o",
-            ...(flow.waiting ? { disabled: "It is open" } : {}),
+            ...(flow.waiting ? { disabled: "もう開いています" } : {}),
           },
           {
             kind: "button",
             action: ACTION.cancelSignIn,
-            label: "Cancel",
+            label: "キャンセル",
+            icon: "close",
             key: "c",
           },
         ],
@@ -147,29 +171,41 @@ function stateRegions(state: CopilotState): PageNode[] {
   const account = signedIn
     ? [
         state.account === undefined
-          ? "Signed in"
-          : `Signed in as ${state.account}`,
+          ? "サインイン済み"
+          : `${state.account} でサインイン中`,
         plan,
       ]
         .filter((one) => one !== undefined)
         .join(" · ")
-    : "Not signed in";
+    : "サインインしていません";
   const command = state.status?.command;
+  /** A button's icon, or that its press is under way. */
+  const pressed = (what: Doing, icon: string, sentence: string) =>
+    state.doing.has(what)
+      ? { icon: "loading~spin", disabled: sentence }
+      : { icon };
   out.push({
     type: "toolbar",
     id: "account",
     items: [
       { kind: "text", text: account },
       signedIn
-        ? { kind: "button", action: ACTION.signOut, label: "Sign out", key: "S" }
+        ? {
+            kind: "button",
+            action: ACTION.signOut,
+            label: "サインアウト",
+            key: "S",
+            ...pressed("signOut", "sign-out", "サインアウトしています"),
+          }
         : {
             kind: "button",
             action: ACTION.signIn,
-            label: "Sign in to GitHub",
+            label: "サインイン",
             key: "s",
+            ...pressed("signIn", "sign-in", "サインインを始めています"),
             ...(state.running
               ? {}
-              : { disabled: "Its server starts with the first file an Editor opens" }),
+              : { disabled: "エディタでファイルを開くとサインインできます" }),
           },
       ...(command === undefined
         ? []
@@ -177,8 +213,9 @@ function stateRegions(state: CopilotState): PageNode[] {
             {
               kind: "button" as const,
               action: ACTION.statusCommand,
-              label: command.title,
+              label: COMMANDS[command.title] ?? command.title,
               key: "r",
+              ...pressed("command", "github", "実行しています"),
             },
           ]),
     ],
@@ -201,31 +238,35 @@ export function switchRows(scopes: Scopes): ListRow[] {
     ...(on ? {} : { tone: "warning" as const }),
     ...(description === undefined ? {} : { description }),
   });
-  const rows = [row(ROW.everywhere, "Everywhere", scopes.everywhere, "every file with no value of its own")];
+  const rows = [row(ROW.everywhere, "すべてのファイル", scopes.everywhere, "独自の設定がないファイル")];
   const { language, buffer } = scopes;
   if (language === undefined || buffer === undefined) return rows;
   rows.push(
     row(
       ROW.language,
-      `For ${language.id}`,
+      `${language.id} のファイル`,
       language.on,
       language.own === undefined
         ? undefined
         : language.own
-          ? "its own value: goes before everywhere's"
-          : "as everywhere",
+          ? "独自の設定（すべてのファイルの設定より優先）"
+          : "すべてのファイルの設定に従う",
     ),
     row(
       ROW.buffer,
-      `For this buffer (${basename(buffer.file)})`,
+      `このバッファ（${basename(buffer.file)}）`,
       buffer.on,
       buffer.own
-        ? "its own value: goes before its language's"
-        : `as ${language.id}${buffer.from === undefined ? "" : ` (${buffer.from})`}`,
+        ? "独自の設定（言語の設定より優先）"
+        : `${language.id} の設定に従う${buffer.from === undefined ? "" : `（${fromText(buffer.from)}）`}`,
     ),
   );
   return rows;
 }
+
+/** How long a switch turned here lasts, and how to keep it. */
+const KEPT =
+  "ここでの切り替えは DevHub を終了するまで有効です。ずっと使う設定は editor-settings.toml の copilot.enabled に書きます。";
 
 function switchRegions(scopes: Scopes): PageNode[] {
   const out: PageNode[] = [
@@ -233,13 +274,13 @@ function switchRegions(scopes: Scopes): PageNode[] {
       type: "list",
       id: "switches",
       sections: [
-        { id: "suggestions", title: "Suggestions", rows: switchRows(scopes) },
+        { id: "suggestions", title: "提案", rows: switchRows(scopes) },
       ],
       actions: [
-        { name: ACTION.toggle, label: "Turn on or off", key: "<Space>" },
+        { name: ACTION.toggle, label: "オンとオフを切り替え", key: "<Space>" },
         {
           name: ACTION.drop,
-          label: "Drop its own value (the one under it shows through)",
+          label: "独自の設定を外す",
           key: "x",
         },
       ],
@@ -250,87 +291,95 @@ function switchRegions(scopes: Scopes): PageNode[] {
     id: "switches-note",
     text:
       scopes.buffer === undefined
-        ? "Open a file in an Editor to switch Copilot for its language and its buffer. These are for this run; :setglobal or :setlanguage copilot.enabled … --persist writes editor-settings.toml."
-        : "These are for this run; :setglobal or :setlanguage copilot.enabled … --persist writes editor-settings.toml.",
+        ? `エディタでファイルを開くと、その言語とバッファだけの切り替えもここに並びます。${KEPT}`
+        : KEPT,
   });
   return out;
 }
 
 /** The usage, once the server runs: the plan, a bar per limited kind, the reset date. */
 function usageRegions(usage: Usage): PageNode[] {
-  const refresh: PageNode = {
+  if (usage.kind === "none") return [];
+  if (usage.kind === "signedOut")
+    return [
+      { type: "text", id: "usage", text: "使用量はサインインすると表示します。" },
+    ];
+  if (usage.kind === "failed")
+    return [
+      {
+        type: "empty",
+        id: "usage",
+        state: "failure",
+        title: "使用量を読み込めませんでした",
+        message: `ネットワークとプロキシの設定を確かめて、もう一度試してください。${usage.said === undefined ? "" : `（Copilot の応答: ${usage.said}）`}`,
+        buttons: [
+          { action: ACTION.refreshUsage, label: "再試行", key: "R" },
+        ],
+      },
+    ];
+  const quota = knownQuota(usage);
+  if (quota === undefined)
+    return [
+      {
+        type: "empty",
+        id: "usage",
+        state: "waiting",
+        message: "使用量を読み込み中…",
+      },
+    ];
+  const out: PageNode[] = [
+    {
+      type: "text",
+      id: "usage",
+      text: `使用量: ${planName(quota.plan) ?? "プラン不明"} · リセット: ${quota.resetDate ?? "不明"}`,
+    },
+  ];
+  for (const [key, name] of KINDS) {
+    const one = quota[key];
+    const used = usedShare(one);
+    out.push(
+      used === undefined
+        ? { type: "text", id: `usage-${key}`, text: `${name}: 無制限` }
+        : {
+            type: "progress",
+            id: `usage-${key}`,
+            value: used,
+            label: `${name}: ${usageText(one)}`,
+          },
+    );
+  }
+  out.push({
     type: "toolbar",
     id: "usage-actions",
     items: [
       {
         kind: "button",
         action: ACTION.refreshUsage,
-        label: "Ask again",
-        key: "u",
+        label: "再読み込み",
+        key: "R",
+        icon: usage.kind === "asking" ? "loading~spin" : "refresh",
       },
     ],
-  };
-  switch (usage.kind) {
-    case "none":
-      return [];
-    case "signedOut":
-      return [{ type: "text", id: "usage", text: "Usage: sign in to see it." }];
-    case "asking":
-      return [
-        { type: "progress", id: "usage", label: "Asking Copilot for the usage" },
-      ];
-    case "failed":
-      return [
-        {
-          type: "text",
-          id: "usage",
-          text: `Usage not known: ${usage.message}`,
-          tone: "error",
-        },
-        refresh,
-      ];
-    case "known": {
-      const { quota } = usage;
-      const out: PageNode[] = [
-        {
-          type: "text",
-          id: "usage",
-          text: `Usage: ${planName(quota.plan) ?? "plan not given by the server"} · resets ${quota.resetDate ?? "(not given by the server)"}`,
-        },
-      ];
-      for (const [key, name] of KINDS) {
-        const one = quota[key];
-        const used = usedShare(one);
-        out.push(
-          used === undefined
-            ? { type: "text", id: `usage-${key}`, text: `${name}: unlimited` }
-            : {
-                type: "progress",
-                id: `usage-${key}`,
-                value: used,
-                label: `${name}: ${usageText(one)}`,
-              },
-        );
-      }
-      out.push(refresh);
-      return out;
-    }
-  }
+  });
+  return out;
 }
 
-/** The last failure or warning, and where the server's messages are. */
+/** The last failure or warning, once there was one, and where the server's messages are. */
 function troubleRegions(state: CopilotState): PageNode[] {
   const last = state.lastError;
+  if (last === undefined) return [];
   return [
-    last === undefined
-      ? { type: "text", id: "last-error", text: "No error since DevHub started." }
-      : {
-          type: "text",
-          id: "last-error",
-          text: `Last error (${last.at.toLocaleTimeString()}): ${last.text}`,
-          tone: "error",
-        },
-    { type: "text", id: "trace", text: "Copilot's server's messages, as they pass:" },
+    {
+      type: "text",
+      id: "last-error",
+      text: `最後のエラー（${last.at.toLocaleTimeString("ja-JP")}）: ${last.text}`,
+      tone: "error",
+    },
+    {
+      type: "text",
+      id: "trace",
+      text: "Copilot のサーバーとのやり取りは、次のコマンドで見られます。",
+    },
     { type: "kbd", id: "trace-keys", keys: ":lsp trace copilot<CR>" },
   ];
 }
@@ -412,7 +461,7 @@ export class CopilotPage {
         const scope = scopeOf(row);
         if (scope === "everywhere")
           throw new Error(
-            "everywhere's value has none under it: turn it on or off",
+            "すべてのファイルの設定は外せません。オンかオフに切り替えてください。",
           );
         return this.#copilot.dropEnabled(scope);
       }

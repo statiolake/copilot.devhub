@@ -9,7 +9,7 @@
  * Workspace that opens it, a pane of its own (DevHub's API 4).
  */
 import type { ExtensionContext, PartModule } from "@devhub/api";
-import { Copilot, type Scope } from "./copilot.js";
+import { Copilot, NO_FILE, type Scope } from "./copilot.js";
 import { CopilotPage } from "./page.js";
 
 /** The switches' scopes, as the commands name them after their id. */
@@ -62,7 +62,7 @@ const part: PartModule = {
         (args) => {
           if (args.length > 0)
             throw new Error(
-              `:Copilot ${id} takes no words, not ${args.join(" ")}`,
+              `:Copilot ${id} に引数は付けられません: ${args.join(" ")}`,
             );
           return kept(run);
         },
@@ -82,7 +82,7 @@ const part: PartModule = {
           const scope = args.length === 1 ? SCOPES[args[0]!] : undefined;
           if (args.length > 0 && scope === undefined)
             throw new Error(
-              `:Copilot ${id} takes only --language or --buffer, not ${args.join(" ")}`,
+              `:Copilot ${id} に付けられるのは --language か --buffer だけです: ${args.join(" ")}`,
             );
           return kept(() => copilot.setEnabled(to, scope ?? "everywhere"));
         },
@@ -96,30 +96,28 @@ const part: PartModule = {
     // The dashboard, in the Workspace of the last file an Editor showed
     // (the status bar's word opens a card instead, `statusPage`): its
     // pane there, else a new one right of the focused pane.
-    command("dashboard", "Show Copilot's dashboard", async () => {
+    command("dashboard", "Copilot のダッシュボードを開く", async () => {
       const workspace =
         copilot.workspace ?? (await ctx.ui.active())?.workspace.id;
       if (workspace === undefined)
-        throw new Error(
-          "no Editor has shown a file yet: open one, then :Copilot dashboard",
-        );
+        throw new Error(NO_FILE);
       await ctx.pages.show(workspace);
     });
-    command("signin", "Sign in to GitHub Copilot", () => copilot.signIn());
-    command("signout", "Sign out of GitHub Copilot", () => copilot.signOut());
+    command("signin", "GitHub Copilot にサインインする", () => copilot.signIn());
+    command("signout", "GitHub Copilot からサインアウトする", () => copilot.signOut());
     switched(
       "enable",
-      "Turn Copilot on (--language, --buffer: for this file's only)",
+      "Copilot をオンにする（--language、--buffer: このファイルの言語、バッファだけ）",
       true,
     );
     switched(
       "disable",
-      "Turn Copilot off (--language, --buffer: for this file's only)",
+      "Copilot をオフにする（--language、--buffer: このファイルの言語、バッファだけ）",
       false,
     );
     switched(
       "toggle",
-      "Turn Copilot on or off (--language, --buffer: for this file's only)",
+      "Copilot のオンとオフを切り替える（--language、--buffer: このファイルの言語、バッファだけ）",
       "toggle",
     );
 

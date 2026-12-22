@@ -39,9 +39,9 @@ export interface Quota {
 
 /** The three kinds, in the order they are said, with their names. */
 export const KINDS = [
-  ["completions", "Code completions"],
-  ["chat", "Chat messages"],
-  ["premiumInteractions", "Premium requests"],
+  ["completions", "コード補完"],
+  ["chat", "チャット"],
+  ["premiumInteractions", "プレミアムリクエスト"],
 ] as const;
 
 function optionalNumber(
@@ -116,23 +116,23 @@ export function usedShare(one: QuotaSnapshot): number | undefined {
   return Math.min(1, Math.max(0, (100 - one.percentRemaining) / 100));
 }
 
-/** One kind's usage in words: `12% used (880 of 1000 left)`, `unlimited`. */
+/** One kind's usage in words: `12% 使用（残り 880 / 1000）`, `無制限`. */
 export function usageText(one: QuotaSnapshot): string {
   const used = usedShare(one);
-  if (used === undefined) return "unlimited";
+  if (used === undefined) return "無制限";
   const left =
     one.entitlement !== undefined && one.quotaRemaining !== undefined
-      ? ` (${String(one.quotaRemaining)} of ${String(one.entitlement)} left)`
+      ? `（残り ${String(one.quotaRemaining)} / ${String(one.entitlement)}）`
       : "";
-  return `${String(Math.round(used * 100))}% used${left}${one.overagePermitted ? ", overage permitted" : ""}`;
+  return `${String(Math.round(used * 100))}% 使用${left}${one.overagePermitted ? "、超過分も使えます" : ""}`;
 }
 
 /** The usage as lines: the plan, each kind, the reset date. */
 export function quotaLines(quota: Quota): string[] {
   return [
-    `Plan: ${planName(quota.plan) ?? "not given by the server"}`,
+    `プラン: ${planName(quota.plan) ?? "不明"}`,
     ...KINDS.map(([key, name]) => `${name}: ${usageText(quota[key])}`),
-    `Resets: ${quota.resetDate ?? "not given by the server"}`,
+    `リセット: ${quota.resetDate ?? "不明"}`,
   ];
 }
 
@@ -154,12 +154,25 @@ export function planName(plan: string | undefined): string | undefined {
 
 /**
  * What is known of the usage: nothing to say (the server not running),
- * signed out (the server has none to give), being asked, known, or the
- * reason it could not be had.
+ * signed out (the server has none to give), being asked (with what was last
+ * known, which stands meanwhile), known, or the reason it could not be had.
  */
 export type Usage =
   | { readonly kind: "none" }
   | { readonly kind: "signedOut" }
-  | { readonly kind: "asking" }
+  | { readonly kind: "asking"; readonly last?: Quota }
   | { readonly kind: "known"; readonly quota: Quota }
-  | { readonly kind: "failed"; readonly message: string };
+  /** `said`: the server's own words, when it was the server that refused. */
+  | { readonly kind: "failed"; readonly said?: string };
+
+/** The usage as last known, while it is asked again too. */
+export function knownQuota(usage: Usage): Quota | undefined {
+  switch (usage.kind) {
+    case "known":
+      return usage.quota;
+    case "asking":
+      return usage.last;
+    default:
+      return undefined;
+  }
+}

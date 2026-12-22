@@ -15,7 +15,7 @@
  *   (`copilot: オフ`, with where it is set off) for a file it is off for.
  */
 import type { Json, ServerStatus } from "@devhub/api";
-import { quotaLines, type Usage } from "./quota.js";
+import { knownQuota, quotaLines, type Usage } from "./quota.js";
 
 export type StatusKind = "Normal" | "Error" | "Warning" | "Inactive";
 
@@ -122,14 +122,30 @@ export interface Scopes {
   };
 }
 
-const onOff = (on: boolean): string => (on ? "on" : "off");
+export const onOff = (on: boolean): string => (on ? "オン" : "オフ");
 
-/** The scopes in one line: `off for this markdown buffer (this buffer); on everywhere`. */
-export function scopesText(one: Scopes): string {
-  if (one.buffer === undefined || one.language === undefined)
-    return `${onOff(one.everywhere)} everywhere`;
-  const from = one.buffer.from === undefined ? "" : ` (${one.buffer.from})`;
-  return `${onOff(one.buffer.on)} for this ${one.language.id} buffer${from}; ${onOff(one.everywhere)} everywhere`;
+/**
+ * Where a value comes from, for the person: DevHub gives it in fixed
+ * English words (`ActiveEditor.settings`' `from`).
+ */
+export function fromText(from: string): string {
+  const parts = from.split(", ");
+  return parts
+    .map((part) => {
+      switch (part) {
+        case "this buffer":
+          return "このバッファの設定";
+        case "this window":
+          return "このペーンの設定";
+        case "set for this run":
+          return "DevHub を終了するまでの設定";
+        case "the default":
+          return "デフォルト";
+        default:
+          return part;
+      }
+    })
+    .join("、");
 }
 
 /** The usage in lines (none while there is nothing to say). */
@@ -138,11 +154,13 @@ export function usageLines(usage: Usage): string[] {
     case "none":
       return [];
     case "signedOut":
-      return ["Usage: sign in to see it"];
+      return ["使用量: サインインすると表示します"];
     case "asking":
-      return ["Usage: asking Copilot's server"];
+      return usage.last === undefined
+        ? ["使用量: 読み込み中…"]
+        : quotaLines(usage.last);
     case "failed":
-      return [`Usage: not known: ${usage.message}`];
+      return ["使用量: 読み込めませんでした"];
     case "known":
       return quotaLines(usage.quota);
   }
@@ -150,13 +168,17 @@ export function usageLines(usage: Usage): string[] {
 
 /** The completions quota is used up and no overage is permitted: no more suggestions this period. */
 export function quotaReached(usage: Usage): boolean {
-  if (usage.kind !== "known") return false;
-  const one = usage.quota.completions;
+  const one = knownQuota(usage)?.completions;
+  if (one === undefined) return false;
   return !one.unlimited && !one.overagePermitted && one.percentRemaining <= 0;
 }
 
+/** The code completions are used up, for the person. */
+export const QUOTA_REACHED =
+  "コード補完の使用量が上限に達しました。リセットされるまで提案は出ません。";
+
 /** What a click on the item does, said last in its tooltip. */
-export const CLICK = "Click for Copilot's dashboard (:Copilot dashboard)";
+export const CLICK = "クリックで Copilot のダッシュボードを開く";
 
 /**
  * The language item's word: the one rule, a word or two and a tone (the
@@ -180,32 +202,50 @@ export function itemStatus(
   switch (status.kind) {
     case "Error":
       return {
-        text: "signed out",
+        text: "未サインイン",
         tone: "error",
-        detail: detail(said(status), "Sign in with :Copilot signin"),
+        detail: detail(said(status), "ダッシュボードからサインインできます"),
         serving: false,
       };
     case "Warning":
-      return { text: "warning", tone: "warning", detail: detail(said(status)) };
+      return { text: "警告", tone: "warning", detail: detail(said(status)) };
     case "Inactive":
     case "Normal":
       if (quotaReached(usage))
         return {
-          text: "quota reached",
+          text: "上限に到達",
           tone: "warning",
-          detail: detail("The code completions quota is used up"),
+          detail: detail(QUOTA_REACHED),
         };
       if (status.busy)
-        return { text: "working", tone: "info", detail: detail("Making a suggestion") };
+        return { text: "処理中", tone: "info", detail: detail("提案を作っています") };
       if (status.kind === "Inactive")
-        return { text: "inactive", tone: "info", detail: detail(said(status)) };
-      return { text: "ready", tone: "info", detail: detail("Signed in and ready") };
+        return { text: "対象外", tone: "info", detail: detail(said(status)) };
+      return { text: "準備完了", tone: "info", detail: detail("サインイン済みで、提案できます") };
   }
 }
 
-/** The server's word for its status: its message, else its kind. */
+/** The server's sentences the person meets, in Japanese. */
+const SENTENCES: Readonly<Record<string, string>> = {
+  "You are not signed into GitHub.": "GitHub にサインインしていません。",
+  "Your GitHub account is not authorized for Copilot.":
+    "この GitHub アカウントでは Copilot を使えません。Copilot のプランを確かめるか、別のアカウントでサインインしてください。",
+};
+
+/** What a status with no sentence of the server's says. */
+const UNSAID: Readonly<Record<StatusKind, string>> = {
+  Normal: "提案できます。",
+  Error: "Copilot を使えません。もう一度サインインしてください。",
+  Warning: "Copilot が問題を知らせていますが、理由は届いていません。",
+  Inactive: "このファイルには提案しません。",
+};
+
+/** The status in a sentence: Japanese for what is known, else the server's own words, else what its kind means. */
 export function said(status: CopilotStatus): string {
-  return status.message.trim() === "" ? status.kind : status.message;
+  const message = status.message.trim();
+  return message === ""
+    ? UNSAID[status.kind]
+    : (SENTENCES[message] ?? message);
 }
 
 /**
@@ -237,6 +277,6 @@ export function statusOfCheck(answer: Json): CopilotStatus {
         busy: false,
       };
     default:
-      return { kind: "Warning", message: `Copilot: ${status}`, busy: false };
+      return { kind: "Warning", message: `Copilot の応答: ${status}`, busy: false };
   }
 }
