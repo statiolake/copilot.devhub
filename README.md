@@ -164,6 +164,11 @@ immutable one (`.github/workflows/release.yml`,
 `scripts/publish-release.sh`: a draft, its assets, then published), which
 DevHub requires. Turn on immutable releases in the repository's settings
 first.
+The same workflow can be started by hand on the default branch's newest
+commit, once its CI is green (Actions > Release > Run workflow, with
+`version` = `vX.Y.Z`): it makes the tag itself, last, with the commit's
+subject as the release notes. `dry_run`, on by default, builds and checks
+everything and publishes nothing.
 
 The vendored server is `@github/copilot-language-server`, MIT, © GitHub
 (`server/LICENSE` in the release). Its version and sha512 are pinned in
