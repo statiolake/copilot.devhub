@@ -6,7 +6,7 @@
  * served is DevHub's, by the setting `enabled` (the manifest's
  * `enabledBy`). One `Copilot` for all of DevHub (its server is DevHub's, on this Mac), the
  * `:Copilot` commands and palette entries, and a dashboard per
- * Workspace that opens it, a pane of its own (DevHub's API 4).
+ * Workspace that opens it, a pane of its own (DevHub's API 5).
  */
 import type { ExtensionContext, PartModule } from "@devhub/api";
 import { Copilot, NO_FILE, type Scope } from "./copilot.js";

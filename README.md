@@ -8,11 +8,8 @@ The design is [`docs/design.md`](docs/design.md).
 
 ## What it needs
 
-- A DevHub with extension API 4 (`apiVersion: 4`), where a page is a pane
-  of its own: DevHub `adef77ea` or later (what is on `main` since v0.6.0:
-  `726ba606` or later, for the `state` and `title` of an `empty`). An older DevHub refuses this
-  release's manifest at install, and a DevHub with API 4 refuses the
-  releases before 0.5.0 (0.4.0 is the last for API 3).
+- A DevHub with extension API 5 (`apiVersion: 5`). A DevHub with another
+  API refuses this release at install (0.6.0 is the last for API 4).
 - A GitHub account with Copilot (Copilot Free included).
 - Since 0.4.0 it also asks for `workspaces`, which DevHub has you approve
   at the update: a `ui` part may show its page (the dashboard) in a
@@ -122,7 +119,7 @@ server that offers it).
 ```toml
 # settings.toml
 [extensions."statiolake/copilot.devhub"]
-version = "v0.4.0"   # a release tag; required
+version = "v0.7.0"   # a release tag; required
 ```
 
 Its own settings are DevHub's settings tree's, under `[copilot]` in your

@@ -1,8 +1,8 @@
 {
   "name": "copilot",
   "title": "GitHub Copilot",
-  "version": "0.6.0",
-  "apiVersion": 4,
+  "version": "0.7.0",
+  "apiVersion": 5,
   "editor": true,
   "activation": ["startup"],
   "command": {
