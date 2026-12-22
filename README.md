@@ -82,7 +82,8 @@ are for this run, gone when DevHub quits; `--persist` on `:setglobal` or
 **The language item** in the Editor's status bar says `copilot:` and a
 word: for a file Copilot is off for, `オフ` (DevHub's word, with where in
 its tooltip); otherwise exactly one of, in this order: `未サインイン` (in
-the error colour: no suggestion is asked for); `警告`; `上限に到達`
+the warning colour, or the error's when the account cannot use Copilot: no
+suggestion is asked for); `警告`; `上限に到達`
 (the code completions quota is used up); `処理中` (a suggestion is being
 made); `対象外` (the server ignores the file); `準備完了`. Its tooltip
 says the server's sentence and the usage. A click on it opens the

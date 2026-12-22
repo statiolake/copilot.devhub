@@ -149,7 +149,7 @@ describe("Copilot against a fake of its server", () => {
     // tooltip, and the server withheld.
     await expect.poll(() => devhub!.statuses.at(-1)).toEqual({
       text: "未サインイン",
-      tone: "error",
+      tone: "warning",
       detail: [
         "GitHub にサインインしていません。",
         "ダッシュボードからサインインできます",
@@ -806,12 +806,12 @@ describe("Copilot against a fake of its server", () => {
     expect(copilot.state.running).toBe(true);
     expect(stateLine(copilot.state)).toEqual({
       text: "GitHub にサインインしていません。",
-      tone: "error",
+      tone: "warning",
     });
     expect(devhub.statuses.at(-1)).toEqual(
       expect.objectContaining({
         text: "未サインイン",
-        tone: "error",
+        tone: "warning",
         serving: false,
       }),
     );
@@ -884,7 +884,7 @@ describe("the pieces", () => {
     // quota reached, working, inactive, ready.
     expect(word(status("Error", false, "You are not signed into GitHub."))).toEqual({
       text: "未サインイン",
-      tone: "error",
+      tone: "warning",
       serving: false,
     });
     expect(word(status("Warning", true, "Rate limited"))).toEqual({
@@ -1077,7 +1077,7 @@ describe("the pieces", () => {
     expect(stateLine(base)).toEqual({ text: "Copilot の状態を確認しています…" });
     expect(
       stateLine({ ...base, status: status("Error", false, "You are not signed into GitHub.") }),
-    ).toEqual({ text: "GitHub にサインインしていません。", tone: "error" });
+    ).toEqual({ text: "GitHub にサインインしていません。", tone: "warning" });
     expect(stateLine({ ...base, status: status("Warning", false, "Rate limited") })).toEqual({
       text: "警告: Rate limited",
       tone: "warning",
@@ -1106,7 +1106,6 @@ describe("the pieces", () => {
       type: "toolbar",
       id: "account",
       items: [
-        { kind: "text", text: "サインインしていません" },
         {
           kind: "button",
           action: ACTION.signIn,

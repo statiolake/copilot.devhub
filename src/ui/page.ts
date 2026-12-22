@@ -46,6 +46,7 @@ import {
   type Usage,
 } from "./quota.js";
 import {
+  errorTone,
   fromText,
   onOff,
   QUOTA_REACHED,
@@ -89,7 +90,7 @@ export function stateLine(state: CopilotState): {
   if (status === undefined) return { text: "Copilot の状態を確認しています…" };
   switch (status.kind) {
     case "Error":
-      return { text: said(status), tone: "error" };
+      return { text: said(status), tone: errorTone(status) };
     case "Warning":
       return { text: `警告: ${said(status)}`, tone: "warning" };
     case "Inactive":
@@ -177,7 +178,7 @@ function stateRegions(state: CopilotState): PageNode[] {
       ]
         .filter((one) => one !== undefined)
         .join(" · ")
-    : "サインインしていません";
+    : undefined;
   const command = state.status?.command;
   /** A button's icon, or that its press is under way. */
   const pressed = (what: Doing, icon: string, sentence: string) =>
@@ -188,7 +189,7 @@ function stateRegions(state: CopilotState): PageNode[] {
     type: "toolbar",
     id: "account",
     items: [
-      { kind: "text", text: account },
+      ...(account === undefined ? [] : [{ kind: "text" as const, text: account }]),
       signedIn
         ? {
             kind: "button",

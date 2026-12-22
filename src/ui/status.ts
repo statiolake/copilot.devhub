@@ -203,7 +203,7 @@ export function itemStatus(
     case "Error":
       return {
         text: "未サインイン",
-        tone: "error",
+        tone: errorTone(status),
         detail: detail(said(status), "ダッシュボードからサインインできます"),
         serving: false,
       };
@@ -225,9 +225,16 @@ export function itemStatus(
   }
 }
 
+/** What the server says while nobody is signed in: not a failure, a step still to take. */
+export const NOT_SIGNED_IN = "You are not signed into GitHub.";
+
+/** An `Error` status's tone: signing in is still to do, or something is wrong. */
+export const errorTone = (status: CopilotStatus): "warning" | "error" =>
+  status.message.trim() === NOT_SIGNED_IN ? "warning" : "error";
+
 /** The server's sentences the person meets, in Japanese. */
 const SENTENCES: Readonly<Record<string, string>> = {
-  "You are not signed into GitHub.": "GitHub にサインインしていません。",
+  [NOT_SIGNED_IN]: "GitHub にサインインしていません。",
   "Your GitHub account is not authorized for Copilot.":
     "この GitHub アカウントでは Copilot を使えません。Copilot のプランを確かめるか、別のアカウントでサインインしてください。",
 };
@@ -267,7 +274,7 @@ export function statusOfCheck(answer: Json): CopilotStatus {
     case "NotSignedIn":
       return {
         kind: "Error",
-        message: "You are not signed into GitHub.",
+        message: NOT_SIGNED_IN,
         busy: false,
       };
     case "NotAuthorized":
